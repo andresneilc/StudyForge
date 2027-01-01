@@ -4174,11 +4174,26 @@ export default function App() {
   const unfiledNotebooks = notebooks.filter((nb) => !nb.folderId || !validFolderIds.has(nb.folderId));
 
   return (
-    <div className={`min-h-screen flex flex-col sf-root ${isDark ? 'sf-dark' : 'sf-light'}`}>
+    <div className={`w-full min-h-screen min-h-[100dvh] flex flex-col sf-root ${isDark ? 'sf-dark' : 'sf-light'}`}>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
+        html, body, #root {
+          margin: 0 !important;
+          padding: 0 !important;
+          width: 100% !important;
+          max-width: none !important;
+          min-height: 100vh;
+          min-height: 100dvh;
+          display: block !important;
+          text-align: left !important;
+          overflow-x: hidden;
+        }
+
         .sf-root {
+          width: 100%;
+          min-height: 100vh;
+          min-height: 100dvh;
           font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
           color-scheme: ${isDark ? 'dark' : 'light'};
           --sf-accent: ${accent.hex};
@@ -4623,8 +4638,8 @@ export default function App() {
         )}
 
         {/* Main Workspace Canvas */}
-        <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6">
-          <div className="max-w-6xl mx-auto space-y-5">
+        <main className="flex-1 min-w-0 w-full overflow-y-auto p-4 sm:p-6 lg:px-8">
+          <div className="w-full space-y-5">
             {/* Active Notebook Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b sf-border">
               <div className="min-w-0">
