@@ -85,7 +85,32 @@ const firebaseApp = firebaseConfig ? initializeApp(firebaseConfig) : null;
 const auth = firebaseApp ? getAuth(firebaseApp) : null;
 const db = firebaseApp ? getFirestore(firebaseApp) : null;
 const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
-const LOCAL_STORAGE_KEY = `studyforge_workspace_${appId}`;
+const LOCAL_STORAGE_KEY = 'studyforge_workspace_v1';
+
+function readLocalWorkspace() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw =
+      window.localStorage.getItem(LOCAL_STORAGE_KEY) ||
+      window.localStorage.getItem(`studyforge_workspace_${appId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalWorkspace(data) {
+  if (typeof window === 'undefined') return false;
+  try {
+    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data));
+    return true;
+  } catch (err) {
+    console.error('Local save failed:', err);
+    return false;
+  }
+}
 
 // ============================================================================
 // CONSTANTS & THEME PALETTES
@@ -503,7 +528,6 @@ function parseExplicitTermDef(text = '') {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
   if (!clean || /^https?:\/\//i.test(clean)) return null;
 
-  // Term: Definition
   const colonIdx = clean.indexOf(':');
   if (colonIdx > 1 && colonIdx <= 64) {
     const term = clean.slice(0, colonIdx).trim();
@@ -519,7 +543,6 @@ function parseExplicitTermDef(text = '') {
     }
   }
 
-  // Term — Definition / Term - Definition / Term = Definition
   const sepMatch = clean.match(/^([^—–=\-]{2,56}?)\s+(?:—|–|=|-)\s+(.{6,})$/);
   if (sepMatch) {
     const term = sepMatch[1].trim();
@@ -566,7 +589,6 @@ function getDaysUntilExam(dateStr = '') {
   return Math.max(0, Math.round((parsed.getTime() - today.getTime()) / 86400000));
 }
 
-// Extracts structured note blocks from HTML without mashing adjacent blocks or child lists
 function extractNoteBlocks(notesHtml = '') {
   if (!notesHtml || typeof document === 'undefined') return [];
   const root = document.createElement('div');
@@ -587,7 +609,7 @@ function extractNoteBlocks(notesHtml = '') {
       }
       if (node.nodeType !== 1) return;
       const tag = node.tagName.toUpperCase();
-      if (tag === 'UL' || tag === 'OL') return; // Isolate parent <li> text from nested child lists
+      if (tag === 'UL' || tag === 'OL') return;
       if (tag === 'BR') {
         parts.push('\n');
         return;
@@ -666,7 +688,6 @@ function extractNoteBlocks(notesHtml = '') {
       return;
     }
 
-    // Inline wrappers (like Google Docs <b id="docs-internal-guid-..."> or <span> wrapping blocks)
     const hasNestedBlocks = node.querySelector && node.querySelector('p,div,ul,ol,li,h1,h2,h3,h4,h5,h6');
     if (hasNestedBlocks) {
       Array.from(node.childNodes).forEach(visit);
@@ -744,7 +765,6 @@ function matchBlockHeat(blockText = '', conceptStats = {}, isHeading = false) {
   );
   if (activeEntries.length === 0) return null;
 
-  // 1. Headings only match if that exact heading itself was quizzed (no inheritance)
   if (isHeading) {
     const headingKey = normalizeConceptKey(clean);
     const stat = conceptStats[headingKey];
@@ -752,7 +772,6 @@ function matchBlockHeat(blockText = '', conceptStats = {}, isHeading = false) {
     return heat ? { termKey: headingKey, termDisplay: clean, heat } : null;
   }
 
-  // 2. Explicit "Term: Definition" or "Term — Definition" lines match ONLY their leading term
   const leadingTerm = extractLeadingTermPrefix(clean);
   if (leadingTerm) {
     const leadingKey = normalizeConceptKey(leadingTerm);
@@ -761,7 +780,6 @@ function matchBlockHeat(blockText = '', conceptStats = {}, isHeading = false) {
     return heat ? { termKey: leadingKey, termDisplay: leadingTerm, heat } : null;
   }
 
-  // 3. Plain prose lines match exact line key or prose focus term (never partial substring bleed)
   const fullKey = normalizeConceptKey(clean);
   if (conceptStats[fullKey]) {
     const heat = evaluateConceptHeat(conceptStats[fullKey]);
@@ -812,7 +830,6 @@ function analyzeNotesHeatmap(notesHtml = '', conceptStats = {}) {
 function applyLiveHeatmapToEditor(editorEl, conceptStats = {}) {
   if (!editorEl) return;
 
-  // Always clear stale attributes first (prevents Enter-key cloning onto new lines)
   editorEl.querySelectorAll('[data-heat]').forEach((el) => {
     el.removeAttribute('data-heat');
     el.removeAttribute('title');
@@ -839,7 +856,6 @@ function applyLiveHeatmapToEditor(editorEl, conceptStats = {}) {
   const candidates = editorEl.querySelectorAll('li, p, div, h1, h2, h3, h4, blockquote');
   candidates.forEach((el) => {
     const tag = el.tagName.toUpperCase();
-    // Skip wrapper divs that contain child block elements
     if (tag === 'DIV' && el.querySelector('p, div, ul, ol, li, h1, h2, h3, h4')) return;
 
     const text = getDirectBlockText(el);
@@ -858,7 +874,6 @@ function resolveQuestionConceptKey(q, notebook) {
   const direct = normalizeConceptKey(q.concept || '');
   if (direct && !/point \d+$/.test(direct)) return direct;
 
-  // Match against extracted pairs from notes/sources if legacy or missing concept tag
   const pairs = extractTermPairs(
     notebook?.notesHtml || '',
     notebook?.title || '',
@@ -881,7 +896,6 @@ function fixGrammarPreservingSpelling(rawText = '') {
   let text = String(rawText || '').replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
   if (!text) return '';
 
-  // Mask URLs, decimals, times, and special identifiers (e.g. mRNA, pH, CO2)
   const masks = [];
   const maskToken = (match) => {
     const id = `__MASK_${masks.length}__`;
@@ -894,12 +908,10 @@ function fixGrammarPreservingSpelling(rawText = '') {
   text = text.replace(/\b\d{1,2}:\d{2}\b/g, maskToken);
   text = text.replace(/\.{3}/g, maskToken);
 
-  // Clean spacing around punctuation without breaking slashes or hyphens
   text = text.replace(/\s+([,.;!?])/g, '$1');
   text = text.replace(/([,;!?])(?=[A-Za-z])/g, '$1 ');
   text = text.replace(/([!?.,])\1+/g, '$1');
 
-  // Fix unambiguous contractions without altering original spelling
   const contractions = [
     [/\bdont\b/gi, "don't"],
     [/\bdoesnt\b/gi, "doesn't"],
@@ -928,26 +940,19 @@ function fixGrammarPreservingSpelling(rawText = '') {
     );
   });
 
-  // Remove accidental consecutive duplicate function words ("the the" -> "the")
   text = text.replace(/\b(the|a|an|is|are|was|were|to|of|in|on|for|and|or|that|with)\s+\1\b/gi, '$1');
-
-  // Capitalize standalone lowercase "i" (skip Roman numerals like "(i)" or "World War I")
   text = text.replace(/(^|\s)i(\s|['’](?:m|ve|ll|d)\b)/g, '$1I$2');
 
-  // Fix clear a/an agreement
   text = text.replace(/\b(a)\s+([aeiou][a-z]{2,})\b/gi, (m, art, word) => {
     if (/^(uni|use|usu|one|onc|eur|ubo)/i.test(word)) return m;
     return `${art === 'A' ? 'An' : 'an'} ${word}`;
   });
 
-  // Capitalize first letter of sentence if it's a normal lowercase word (skip masks)
   text = text.replace(/^([a-z])/, (c) => c.toUpperCase());
   text = text.replace(/([.!?]\s+)([a-z])/g, (_, lead, c) => `${lead}${c.toUpperCase()}`);
 
-  // Restore masked tokens
   text = text.replace(/__MASK_(\d+)__/g, (_, idx) => masks[Number(idx)] || '');
 
-  // Add terminal period only for clear multi-word sentences that lack punctuation
   const wordCount = text.split(/\s+/).length;
   const looksLikeEquation = /[=<>±∑∫]/.test(text) && wordCount <= 6;
   if (
@@ -970,7 +975,6 @@ function autoOrganizeNotesHtml(rawHtml = '') {
   const root = document.createElement('div');
   root.innerHTML = rawHtml;
 
-  // Build hierarchical tree of lines preserving nested lists, indent classes, and leading spaces
   const items = [];
   const BLOCK_TAGS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'TR']);
 
@@ -1076,13 +1080,11 @@ function autoOrganizeNotesHtml(rawHtml = '') {
       return;
     }
 
-    // Inline wrappers (e.g., Google Docs <b id="docs-internal-guid-...">)
     Array.from(node.childNodes).forEach((c) => walkDom(c, listDepth));
   };
 
   Array.from(root.childNodes).forEach((c) => walkDom(c, 0));
 
-  // Normalize depths to nested tree nodes
   const sections = [];
   let currentSection = { heading: '', nodes: [] };
   const seenInSection = new Set();
@@ -1143,7 +1145,6 @@ function autoOrganizeNotesHtml(rawHtml = '') {
     linesProcessed += 1;
     const raw = node.text;
 
-    // Pair short term/label parent with its single direct definition child (e.g., Chem -> Is the study of...)
     if (
       node.children.length >= 1 &&
       raw.length <= 56 &&
@@ -1286,7 +1287,6 @@ async function extractPdfText(arrayBuffer) {
     }
   }
 
-  // Offline fallback: scan raw PDF text operators
   const decoder = new TextDecoder('latin1');
   const raw = decoder.decode(new Uint8Array(arrayBuffer));
   const matches = raw.match(/\(([^()\\]{3,160})\)\s*Tj/g) || [];
@@ -1299,7 +1299,6 @@ async function extractPdfText(arrayBuffer) {
   return extracted;
 }
 
-// Zero-dependency ZIP reader for .docx and .odt archives
 async function readZipEntryText(arrayBuffer, targetFilename) {
   const view = new DataView(arrayBuffer);
   const bytes = new Uint8Array(arrayBuffer);
@@ -1447,7 +1446,6 @@ function extractKeyConcepts(notesHtml = '', sources = []) {
     addConcept(stripHtml(match[1]));
   }
 
-  // Pull real concepts from uploaded PDFs, Word docs, and pasted Sources
   (sources || []).forEach((s) => {
     const content = String(s?.content || '').trim();
     if (!content || /^saved video reference link:/i.test(content)) return;
@@ -1507,7 +1505,6 @@ function extractTermPairs(notesHtml = '', notebookTitle = '', sources = []) {
     });
   };
 
-  // Pass 1: Explicit Term: Def / Term — Def and bold-anchored prose from Notes (tracking section & order)
   let currentSection = notebookTitle || 'Core Concepts';
   let sectionOrder = 0;
 
@@ -1559,7 +1556,6 @@ function extractTermPairs(notesHtml = '', notebookTitle = '', sources = []) {
     }
   });
 
-  // Pass 2: Terms, definitions, and anchored prose from uploaded PDFs, Word docs & pasted Sources
   const sourceProseFallback = [];
   (sources || []).forEach((src) => {
     const content = String(src?.content || '').trim();
@@ -1619,7 +1615,6 @@ function extractTermPairs(notesHtml = '', notebookTitle = '', sources = []) {
     });
   });
 
-  // Pass 3: Fallback to plain note lines if no explicit pairs yet
   const nonHeadingBlocks = allBlocks.filter((b) => !b.isHeading);
   if (pairs.length === 0 && nonHeadingBlocks.length > 0) {
     nonHeadingBlocks.forEach((block, bIdx) => {
@@ -1643,7 +1638,6 @@ function extractTermPairs(notesHtml = '', notebookTitle = '', sources = []) {
     });
   }
 
-  // Pass 4: Fallback to source prose sentences if still sparse
   if (pairs.length < 4 && sourceProseFallback.length > 0) {
     sourceProseFallback.slice(0, 10).forEach(({ sent, srcLabel, srcSection }, idx) => {
       const words = sent.split(/\s+/);
@@ -2441,7 +2435,6 @@ function evaluateReverseFeynmanDefense({ topic, transcript, durationSec = 0, not
   };
 }
 
-// Gentle Web Audio chime when switching between Study and Break phases
 function playTimerChime(nextPhase = 'break', chimeId = 'soft-chime') {
   try {
     const AudioCtx =
@@ -2695,7 +2688,7 @@ function buildConceptWebData(notebook) {
       id: key,
       source: a.id,
       target: b.id,
-      type, // 'cross' | 'section'
+      type,
       reason,
     });
   };
@@ -2737,28 +2730,67 @@ function buildConceptWebData(notebook) {
 // MAIN APPLICATION COMPONENT
 // ============================================================================
 export default function App() {
+  const initialLocalRef = useRef(undefined);
+  if (initialLocalRef.current === undefined) {
+    initialLocalRef.current = readLocalWorkspace();
+  }
+  const initialLocal = initialLocalRef.current;
+
   const [user, setUser] = useState(null);
-  const [cloudHydrated, setCloudHydrated] = useState(false);
+  const [cloudHydrated, setCloudHydrated] = useState(!db);
   const [saveStatus, setSaveStatus] = useState(db ? 'connecting' : 'saved'); // 'connecting' | 'saving' | 'saved' | 'error'
-  const [lastSavedAt, setLastSavedAt] = useState(null);
+  const [lastSavedAt, setLastSavedAt] = useState(() => initialLocal?.updatedAt || null);
   const isHydratingFromCloudRef = useRef(false);
+  const lastPersistedJsonRef = useRef(null);
   const latestWorkspaceRef = useRef(null);
   const pendingSaveRef = useRef(false);
 
-  const [folders, setFolders] = useState(STARTER_FOLDERS);
-  const [notebooks, setNotebooks] = useState(STARTER_NOTEBOOKS);
-  const [activeNotebookId, setActiveNotebookId] = useState(STARTER_NOTEBOOKS[0].id);
-  const [exams, setExams] = useState(STARTER_EXAMS);
-  const [theme, setTheme] = useState('light');
-  const [accentId, setAccentId] = useState('terracotta');
-  const [themePresetId, setThemePresetId] = useState('warm-paper');
-  const [accentMode, setAccentMode] = useState('solid'); // 'solid' | 'gradient'
-  const [customAccentHex, setCustomAccentHex] = useState('#C85A32');
-  const [gradientColors, setGradientColors] = useState(['#06B6D4', '#8B5CF6', '#10B981']);
-  const [fontPairing, setFontPairing] = useState('editorial'); // editorial | modern | mono
-  const [readingScale, setReadingScale] = useState('comfortable'); // compact | comfortable | large
-  const [cardRadius, setCardRadius] = useState('balanced'); // sharp | balanced | soft
-  const [ambientBg, setAmbientBg] = useState(true);
+  const [folders, setFolders] = useState(() =>
+    Array.isArray(initialLocal?.folders) ? initialLocal.folders : STARTER_FOLDERS
+  );
+  const [notebooks, setNotebooks] = useState(() =>
+    Array.isArray(initialLocal?.notebooks) && initialLocal.notebooks.length > 0
+      ? initialLocal.notebooks
+      : STARTER_NOTEBOOKS
+  );
+  const [activeNotebookId, setActiveNotebookId] = useState(() => {
+    const list =
+      Array.isArray(initialLocal?.notebooks) && initialLocal.notebooks.length > 0
+        ? initialLocal.notebooks
+        : STARTER_NOTEBOOKS;
+    if (
+      initialLocal?.activeNotebookId &&
+      list.some((n) => n.id === initialLocal.activeNotebookId)
+    ) {
+      return initialLocal.activeNotebookId;
+    }
+    return list[0].id;
+  });
+  const [exams, setExams] = useState(() =>
+    Array.isArray(initialLocal?.exams) ? initialLocal.exams : STARTER_EXAMS
+  );
+  const [theme, setTheme] = useState(() => initialLocal?.theme || 'light');
+  const [accentId, setAccentId] = useState(() => initialLocal?.accentId || 'terracotta');
+  const [themePresetId, setThemePresetId] = useState(
+    () => initialLocal?.themePresetId || 'warm-paper'
+  );
+  const [accentMode, setAccentMode] = useState(() => initialLocal?.accentMode || 'solid');
+  const [customAccentHex, setCustomAccentHex] = useState(
+    () => initialLocal?.customAccentHex || '#C85A32'
+  );
+  const [gradientColors, setGradientColors] = useState(() =>
+    Array.isArray(initialLocal?.gradientColors) && initialLocal.gradientColors.length === 3
+      ? initialLocal.gradientColors
+      : ['#06B6D4', '#8B5CF6', '#10B981']
+  );
+  const [fontPairing, setFontPairing] = useState(() => initialLocal?.fontPairing || 'editorial');
+  const [readingScale, setReadingScale] = useState(
+    () => initialLocal?.readingScale || 'comfortable'
+  );
+  const [cardRadius, setCardRadius] = useState(() => initialLocal?.cardRadius || 'balanced');
+  const [ambientBg, setAmbientBg] = useState(() =>
+    typeof initialLocal?.ambientBg === 'boolean' ? initialLocal.ambientBg : true
+  );
 
   const [activeTab, setActiveTab] = useState('notes'); // notes | quiz | explain | explore | settings
   const [showPlanner, setShowPlanner] = useState(false);
@@ -2798,7 +2830,7 @@ export default function App() {
         }
       } catch (err) {
         console.error('Auth initialization failed:', err);
-        setSaveStatus('error');
+        setSaveStatus(readLocalWorkspace() ? 'saved' : 'error');
         setCloudHydrated(true);
       }
     };
@@ -3000,7 +3032,6 @@ export default function App() {
     [activeNotebook?.notesHtml, activeNotebook?.conceptStats]
   );
 
-  // Sync editor DOM on notebook switch or external update without resetting cursor on typing
   useEffect(() => {
     const el = editorRef.current;
     if (!el || activeTab !== 'notes' || filterWeakOnly) return;
@@ -3012,7 +3043,6 @@ export default function App() {
     applyLiveHeatmapToEditor(el, activeNotebook?.conceptStats || {});
   }, [activeNotebook?.id, activeNotebook?.notesHtml, activeNotebook?.conceptStats, activeTab, filterWeakOnly]);
 
-  // Reset undo/redo and weak filter when switching notebooks
   useEffect(() => {
     setUndoStack([]);
     setRedoStack([]);
@@ -3351,6 +3381,7 @@ export default function App() {
       setLastResult(null);
     }
   };
+
   // ============================================================================
   // TAB 3: EXPLAIN (CONCEPT EXPLAINER, NATURAL TTS, & REVERSE-FEYNMAN DEFENSE)
   // ============================================================================
@@ -3363,7 +3394,9 @@ export default function App() {
 
   // Natural Voice TTS State
   const [voices, setVoices] = useState([]);
-  const [selectedVoiceURI, setSelectedVoiceURI] = useState('');
+  const [selectedVoiceURI, setSelectedVoiceURI] = useState(
+    () => initialLocal?.preferredVoiceURI || ''
+  );
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speechRate, setSpeechRate] = useState(1.0);
 
@@ -3785,7 +3818,11 @@ export default function App() {
   const [timerHasStarted, setTimerHasStarted] = useState(false);
   const [timerAutoRepeat, setTimerAutoRepeat] = useState(true);
   const [timerSoundOn, setTimerSoundOn] = useState(true);
-  const [timerChime, setTimerChime] = useState('soft-chime');
+  const [timerChime, setTimerChime] = useState(() =>
+    initialLocal?.timerChime && TIMER_CHIMES.some((c) => c.id === initialLocal.timerChime)
+      ? initialLocal.timerChime
+      : 'soft-chime'
+  );
   const [completedStudyCycles, setCompletedStudyCycles] = useState(0);
   const [focusedMinutesToday, setFocusedMinutesToday] = useState(0);
 
@@ -3795,6 +3832,29 @@ export default function App() {
       playTimerChime('break', nextChimeId);
     }
   };
+
+  // Keep latestWorkspaceRef up to date during render so tab-close flushes never miss an edit
+  latestWorkspaceRef.current = {
+    folders,
+    notebooks,
+    activeNotebookId,
+    exams,
+    theme,
+    accentId,
+    themePresetId,
+    accentMode,
+    customAccentHex,
+    gradientColors,
+    fontPairing,
+    readingScale,
+    cardRadius,
+    ambientBg,
+    preferredVoiceURI: selectedVoiceURI,
+    timerChime,
+  };
+  if (lastPersistedJsonRef.current === null) {
+    lastPersistedJsonRef.current = JSON.stringify(latestWorkspaceRef.current);
+  }
 
   const applyWorkspaceSnapshot = useCallback((data) => {
     if (!data || typeof data !== 'object') return;
@@ -3824,6 +3884,7 @@ export default function App() {
     if (data.timerChime && TIMER_CHIMES.some((c) => c.id === data.timerChime)) {
       setTimerChime(data.timerChime);
     }
+    writeLocalWorkspace(data);
     setLastSavedAt(data.updatedAt || Date.now());
     setSaveStatus('saved');
     setTimeout(() => {
@@ -3831,38 +3892,34 @@ export default function App() {
     }, 50);
   }, []);
 
-  // 2. Load saved workspace automatically (Firestore or localStorage fallback)
+  // 2. Sync from Firestore only if cloud data is strictly newer than local storage
   useEffect(() => {
     if (!db) {
-      try {
-        const raw =
-          typeof window !== 'undefined' ? window.localStorage.getItem(LOCAL_STORAGE_KEY) : null;
-        if (raw) {
-          applyWorkspaceSnapshot(JSON.parse(raw));
-        }
-      } catch (err) {
-        console.error('Failed to read local workspace:', err);
-      } finally {
-        setCloudHydrated(true);
-      }
+      setCloudHydrated(true);
+      setSaveStatus('saved');
       return;
     }
-
     if (!user) return;
+
     const stateDocRef = doc(db, 'artifacts', appId, 'users', user.uid, 'workspace', 'state');
     const unsubscribe = onSnapshot(
       stateDocRef,
       (snap) => {
-        if (snap.exists()) {
-          applyWorkspaceSnapshot(snap.data());
-        } else {
-          setSaveStatus('saved');
+        if (snap.exists() && !snap.metadata.hasPendingWrites) {
+          const cloudData = snap.data();
+          const localLatest = readLocalWorkspace();
+          const localTs = localLatest?.updatedAt || 0;
+          const cloudTs = cloudData?.updatedAt || 0;
+          if (cloudTs > localTs) {
+            applyWorkspaceSnapshot(cloudData);
+          }
         }
+        setSaveStatus('saved');
         setCloudHydrated(true);
       },
       (err) => {
         console.error('Failed to load saved workspace:', err);
-        setSaveStatus('error');
+        setSaveStatus(readLocalWorkspace() ? 'saved' : 'error');
         setCloudHydrated(true);
       }
     );
@@ -3879,55 +3936,46 @@ export default function App() {
       })
     );
 
-    if (!db) {
-      try {
-        window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(sanitized));
-        pendingSaveRef.current = false;
-        setLastSavedAt(now);
-        setSaveStatus('saved');
-      } catch (err) {
-        console.error('Local auto-save failed:', err);
-        setSaveStatus('error');
-      }
+    const localOk = writeLocalWorkspace(sanitized);
+    pendingSaveRef.current = false;
+    setLastSavedAt(now);
+
+    if (!db || !user) {
+      setSaveStatus(localOk ? 'saved' : 'error');
       return;
     }
 
-    if (!user) return;
     try {
       const stateDocRef = doc(db, 'artifacts', appId, 'users', user.uid, 'workspace', 'state');
       await setDoc(stateDocRef, sanitized);
-      pendingSaveRef.current = false;
-      setLastSavedAt(now);
       setSaveStatus('saved');
     } catch (err) {
-      console.error('Auto-save failed:', err);
-      setSaveStatus('error');
+      console.error('Cloud auto-save failed (saved locally):', err);
+      setSaveStatus(localOk ? 'saved' : 'error');
     }
   }, [user]);
 
-  // 3. Auto-save every change (debounced) so progress survives closing the app
+  // 3. Auto-save every real change immediately to localStorage + sync to cloud
   useEffect(() => {
-    latestWorkspaceRef.current = {
-      folders,
-      notebooks,
-      activeNotebookId,
-      exams,
-      theme,
-      accentId,
-      themePresetId,
-      accentMode,
-      customAccentHex,
-      gradientColors,
-      fontPairing,
-      readingScale,
-      cardRadius,
-      ambientBg,
-      preferredVoiceURI: selectedVoiceURI,
-      timerChime,
-    };
+    const currentSerialized = JSON.stringify(latestWorkspaceRef.current);
+    if (isHydratingFromCloudRef.current) {
+      lastPersistedJsonRef.current = currentSerialized;
+      return;
+    }
+    if (currentSerialized === lastPersistedJsonRef.current) return;
+    lastPersistedJsonRef.current = currentSerialized;
 
-    if (!cloudHydrated || isHydratingFromCloudRef.current) return;
-    if (db && !user) return;
+    const now = Date.now();
+    const sanitized = JSON.parse(currentSerialized);
+    sanitized.updatedAt = now;
+
+    const localOk = writeLocalWorkspace(sanitized);
+    setLastSavedAt(now);
+
+    if (!db || !user || !cloudHydrated) {
+      setSaveStatus(localOk ? 'saved' : 'error');
+      return;
+    }
 
     pendingSaveRef.current = true;
     setSaveStatus('saving');
@@ -3961,6 +4009,16 @@ export default function App() {
   // Flush any pending save immediately if the user closes or switches away from the app
   useEffect(() => {
     const flushOnLeave = () => {
+      if (latestWorkspaceRef.current) {
+        const now = Date.now();
+        const sanitized = JSON.parse(
+          JSON.stringify({
+            ...latestWorkspaceRef.current,
+            updatedAt: now,
+          })
+        );
+        writeLocalWorkspace(sanitized);
+      }
       if (pendingSaveRef.current) {
         persistWorkspaceNow();
       }
@@ -4309,7 +4367,6 @@ export default function App() {
         .sf-accent-soft { background-color: var(--sf-accent-soft); color: var(--sf-accent); }
         .sf-root .rounded-2xl { border-radius: var(--sf-radius); }
 
-        /* Rich Notes Editor & Nested Outline Styling */
         .sf-editor {
           outline: none;
           line-height: 1.72;
@@ -4349,7 +4406,6 @@ export default function App() {
           pointer-events: none;
         }
 
-        /* Living Weakness Heatmap Quiet Margin Bars */
         .sf-editor [data-heat="red"] {
           border-left-color: #C44536 !important;
           background-color: rgba(196, 69, 54, 0.08);
@@ -4414,11 +4470,11 @@ export default function App() {
             className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border sf-border sf-surface-alt sf-mono text-[10px] font-semibold"
             title={
               saveStatus === 'saved' && lastSavedAt
-                ? `${db ? 'Cloud' : 'Local'} auto-saved at ${new Date(lastSavedAt).toLocaleTimeString()}`
+                ? `${db ? 'Cloud + Local' : 'Local'} auto-saved at ${new Date(lastSavedAt).toLocaleTimeString()}`
                 : saveStatus === 'saving'
                 ? 'Saving your latest changes...'
                 : saveStatus === 'error'
-                ? 'Auto-save encountered an issue'
+                ? 'Browser storage is blocked or unavailable'
                 : 'Connecting to auto-save...'
             }
           >
@@ -4432,7 +4488,7 @@ export default function App() {
             ) : saveStatus === 'error' ? (
               <>
                 <CloudOff className="w-3 h-3 text-[#C44536]" />
-                <span className="text-[#C44536]">Offline</span>
+                <span className="text-[#C44536]">Storage Blocked</span>
               </>
             ) : (
               <>
@@ -4581,7 +4637,6 @@ export default function App() {
             )}
 
             <div className="flex-1 overflow-y-auto space-y-2.5">
-              {/* Collapsible Folders */}
               {folders.map((folder) => {
                 const folderNbs = notebooks.filter((nb) => nb.folderId === folder.id);
                 const isCollapsed = Boolean(collapsedFolders[folder.id]);
@@ -4681,7 +4736,6 @@ export default function App() {
                 );
               })}
 
-              {/* Unfiled Notebooks (also acts as drop target to unfile) */}
               {(unfiledNotebooks.length > 0 || draggedNbId) && (
                 <div
                   onDragOver={(e) => {
@@ -4805,9 +4859,7 @@ export default function App() {
             {/* ================================================================ */}
             {activeTab === 'notes' && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                {/* Left: Rich Notes Editor + Living Weakness Heatmap */}
                 <section className="lg:col-span-8 sf-surface border sf-border rounded-2xl p-5 shadow-sm space-y-3.5">
-                  {/* Editor Toolbar */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b sf-border">
                     <div className="flex flex-wrap items-center gap-1">
                       <button
@@ -4880,7 +4932,6 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* Living Weakness Heatmap Status Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl sf-surface-alt border sf-border sf-mono text-[10px]">
                     <div className="flex flex-wrap items-center gap-3">
                       <span className="font-bold uppercase tracking-wider sf-muted">
@@ -4904,7 +4955,6 @@ export default function App() {
                     </span>
                   </div>
 
-                  {/* Filtered Weak Spots View OR Live Editable Document */}
                   {filterWeakOnly ? (
                     <div className="space-y-2.5 min-h-[360px]">
                       {heatmapData.weakItems.length === 0 ? (
@@ -4979,7 +5029,6 @@ export default function App() {
                   )}
                 </section>
 
-                {/* Right: Uploaded Sources (.pdf, .docx, .doc, Google Docs, pasted text) */}
                 <aside className="lg:col-span-4 sf-surface border sf-border rounded-2xl p-5 shadow-sm space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <div>
@@ -4997,7 +5046,6 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* File Drop / Upload Box */}
                   <div
                     onClick={() => fileInputRef.current?.click()}
                     className="p-4 rounded-xl border-2 border-dashed sf-border sf-surface-alt text-center cursor-pointer hover:opacity-90 transition space-y-1.5"
@@ -5056,7 +5104,6 @@ export default function App() {
                     </form>
                   )}
 
-                  {/* Source List */}
                   <div className="space-y-2 max-h-[360px] overflow-y-auto pr-0.5">
                     {(activeNotebook?.sources || []).length === 0 ? (
                       <p className="text-xs sf-muted text-center py-6">
@@ -5101,7 +5148,6 @@ export default function App() {
             {/* ================================================================ */}
             {activeTab === 'quiz' && (
               <div className="space-y-5">
-                {/* Quiz Builder & Teacher Style Matcher */}
                 <section className="sf-surface border sf-border rounded-2xl p-5 shadow-sm space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -5227,7 +5273,6 @@ export default function App() {
                   )}
                 </section>
 
-                {/* Active Quiz Runner OR Overconfidence Summary Report */}
                 {quizQuestions.length === 0 ? (
                   <div className="sf-surface border sf-border rounded-2xl p-10 text-center space-y-3">
                     <Brain className="w-10 h-10 mx-auto sf-accent-text opacity-80" />
@@ -5281,7 +5326,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* 4-Bucket Overconfidence Grid */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       {[
                         {
@@ -5361,7 +5405,6 @@ export default function App() {
                     if (!q) return null;
                     return (
                       <section className="sf-surface border sf-border rounded-2xl p-6 shadow-sm space-y-5">
-                        {/* Question Meta & Progress */}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="sf-mono text-xs font-bold sf-accent-text">
@@ -5397,7 +5440,6 @@ export default function App() {
                           {q.question}
                         </h3>
 
-                        {/* Answer Inputs */}
                         {q.type === 'short' ? (
                           <textarea
                             rows={4}
@@ -5438,7 +5480,6 @@ export default function App() {
                           </div>
                         )}
 
-                        {/* Confidence Selector */}
                         {!answerSubmitted && (
                           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t sf-border">
                             <div className="flex flex-wrap items-center gap-2">
@@ -5473,7 +5514,6 @@ export default function App() {
                           </div>
                         )}
 
-                        {/* Feedback Banner */}
                         {answerSubmitted && lastResult && (
                           <div
                             className="p-4 rounded-xl border space-y-2"
@@ -5526,7 +5566,6 @@ export default function App() {
             {/* ================================================================ */}
             {activeTab === 'explain' && (
               <div className="space-y-5">
-                {/* Sub-Mode Switcher */}
                 <div className="flex flex-wrap items-center justify-between gap-3 sf-surface border sf-border rounded-2xl p-4 shadow-sm">
                   <div>
                     <span className="sf-mono text-[10px] font-bold uppercase tracking-widest sf-accent-text">
@@ -5560,7 +5599,6 @@ export default function App() {
 
                 {explainSubMode === 'explainer' ? (
                   <div className="space-y-5">
-                    {/* Prompt & Quick Concepts */}
                     <section className="sf-surface border sf-border rounded-2xl p-5 shadow-sm space-y-4">
                       <form
                         onSubmit={(e) => {
@@ -5621,7 +5659,6 @@ export default function App() {
 
                     {explanation && (
                       <section className="sf-surface border sf-border rounded-2xl p-6 shadow-sm space-y-5">
-                        {/* Audio Controls & Grounded Badge */}
                         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b sf-border">
                           <div className="space-y-1">
                             <h3 className="sf-display text-2xl font-bold">{explanation.title}</h3>
@@ -5695,7 +5732,6 @@ export default function App() {
                           ))}
                         </div>
 
-                        {/* Visual Mental Model Flow */}
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                           {(explanation.diagramSteps || []).map((st) => (
                             <div
@@ -5710,7 +5746,6 @@ export default function App() {
                           ))}
                         </div>
 
-                        {/* Follow-Up Q&A */}
                         <div className="pt-4 border-t sf-border space-y-3">
                           <form onSubmit={handleAskFollowUp} className="flex gap-2">
                             <input
@@ -5741,7 +5776,6 @@ export default function App() {
                     )}
                   </div>
                 ) : (
-                  /* Reverse-Feynman Voice Defense */
                   <section className="sf-surface border sf-border rounded-2xl p-6 shadow-sm space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="space-y-1 flex-1 min-w-[220px]">
@@ -5874,7 +5908,6 @@ export default function App() {
                           </div>
                         </div>
 
-                        {/* Professor Interruption Follow-up */}
                         <div className="p-4 rounded-xl border sf-border sf-accent-soft space-y-2.5">
                           <p className="sf-mono text-[10px] font-bold uppercase tracking-wider">
                             Professor Interruption
@@ -5918,7 +5951,6 @@ export default function App() {
             {/* ================================================================ */}
             {activeTab === 'explore' && (
               <div className="space-y-5">
-                {/* Interactive Concept Web */}
                 <section className="sf-surface border sf-border rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -5973,7 +6005,6 @@ export default function App() {
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-                      {/* Interactive SVG Canvas */}
                       <div className="lg:col-span-8 rounded-2xl border sf-border sf-surface-alt overflow-hidden flex flex-col">
                         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b sf-border sf-mono text-[10px]">
                           <div className="flex flex-wrap items-center gap-3">
@@ -6028,7 +6059,6 @@ export default function App() {
 
                               return (
                                 <>
-                                  {/* Edges */}
                                   {conceptWeb.edges.map((edge) => {
                                     const src = nodeById[edge.source];
                                     const tgt = nodeById[edge.target];
@@ -6079,7 +6109,6 @@ export default function App() {
                                     );
                                   })}
 
-                                  {/* Nodes */}
                                   {conceptWeb.nodes.map((node) => {
                                     const pos = posOf(node);
                                     const isSelected = activeWebNode?.id === node.id;
@@ -6165,7 +6194,6 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Right Inspector Panel */}
                       <div className="lg:col-span-4 rounded-2xl border sf-border sf-surface-alt p-4 flex flex-col justify-between gap-4">
                         {activeWebNode ? (
                           <>
@@ -6210,7 +6238,6 @@ export default function App() {
                                 </p>
                               )}
 
-                              {/* Connected Neighbors */}
                               <div className="space-y-1.5">
                                 <span className="sf-mono text-[10px] uppercase tracking-wider sf-muted font-semibold">
                                   Connected Concepts ({activeWebNeighbors.length})
@@ -6249,7 +6276,6 @@ export default function App() {
                               </div>
                             </div>
 
-                            {/* Quick Study Actions for this Node / Cluster */}
                             <div className="space-y-2 pt-3 border-t sf-border">
                               <button
                                 onClick={() =>
@@ -6290,7 +6316,6 @@ export default function App() {
                 </section>
 
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                  {/* Left: Study Index Cards (Flashcards) */}
                   <section className="lg:col-span-6 sf-surface border sf-border rounded-2xl p-6 shadow-sm space-y-4">
                     <div className="flex items-center justify-between">
                       <div>
@@ -6362,7 +6387,6 @@ export default function App() {
                     </div>
                   </section>
 
-                  {/* Right: Curated Videos & Deeper Reading */}
                   <section className="lg:col-span-6 sf-surface border sf-border rounded-2xl p-6 shadow-sm space-y-4">
                     <div>
                       <span className="sf-mono text-[10px] font-bold uppercase tracking-widest sf-accent-text">
@@ -6435,7 +6459,6 @@ export default function App() {
             {/* ================================================================ */}
             {activeTab === 'settings' && (
               <div className="space-y-5">
-                {/* Header & Reset */}
                 <div className="sf-surface border sf-border rounded-2xl p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <span className="sf-mono text-[10px] font-bold uppercase tracking-widest sf-accent-text flex items-center gap-1.5">
@@ -6458,7 +6481,6 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Preset Themes Gallery */}
                 <section className="sf-surface border sf-border rounded-2xl p-6 shadow-sm space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -6493,7 +6515,6 @@ export default function App() {
                             '--tw-ring-color': preset.accentHex,
                           }}
                         >
-                          {/* Mini Workspace Swatch Preview */}
                           <div
                             className="rounded-xl p-2.5 border mb-3 space-y-2 relative overflow-hidden"
                             style={{
@@ -6556,7 +6577,6 @@ export default function App() {
                   </div>
                 </section>
 
-                {/* Accent Color & Multicolor Gradient Studio */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                   <section className="lg:col-span-7 sf-surface border sf-border rounded-2xl p-6 shadow-sm space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -6703,7 +6723,6 @@ export default function App() {
                     )}
                   </section>
 
-                  {/* Typography, Density & Surface Controls */}
                   <section className="lg:col-span-5 sf-surface border sf-border rounded-2xl p-6 shadow-sm space-y-5">
                     <div>
                       <h3 className="sf-display text-xl font-bold flex items-center gap-2">
@@ -6715,7 +6734,6 @@ export default function App() {
                       </p>
                     </div>
 
-                    {/* Heading Font Style */}
                     <div className="space-y-1.5">
                       <label className="sf-mono text-[10px] uppercase tracking-wider sf-muted font-semibold">
                         Heading Font Style
@@ -6741,7 +6759,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Notes Reading Size */}
                     <div className="space-y-1.5">
                       <label className="sf-mono text-[10px] uppercase tracking-wider sf-muted font-semibold">
                         Notes Reading Size
@@ -6767,7 +6784,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Card Corner Roundness */}
                     <div className="space-y-1.5">
                       <label className="sf-mono text-[10px] uppercase tracking-wider sf-muted font-semibold">
                         Card Roundness
@@ -6793,7 +6809,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Ambient Multicolor Glow Toggle */}
                     <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl sf-surface-alt border sf-border cursor-pointer">
                       <div>
                         <p className="text-xs font-bold">Ambient Background Glow</p>
@@ -6941,7 +6956,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Circular Progress Clock */}
             <div className="flex flex-col items-center justify-center py-2">
               <div className="relative w-48 h-48 flex items-center justify-center">
                 <svg className="w-full h-full -rotate-90" viewBox="0 0 180 180">
@@ -6988,7 +7002,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Primary Controls */}
             <div className="flex items-center justify-center gap-2">
               <button
                 onClick={handleStartOrPauseTimer}
@@ -7023,7 +7036,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* Quick Presets */}
             <div className="space-y-1.5">
               <span className="sf-mono text-[10px] uppercase tracking-wider sf-muted font-semibold">
                 Quick Presets
@@ -7053,7 +7065,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Custom Study & Break Duration Inputs */}
             <div className="grid grid-cols-2 gap-3">
               <div className="p-3 rounded-xl sf-surface-alt border sf-border space-y-1">
                 <label className="sf-mono text-[10px] uppercase tracking-wider sf-muted font-semibold block">
@@ -7085,7 +7096,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Alarm Chime Selector */}
             <div className="p-3 rounded-xl sf-surface-alt border sf-border space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="sf-mono text-[10px] uppercase tracking-wider sf-muted font-semibold">
@@ -7119,7 +7129,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Auto-Repeat Toggle & Session Tally */}
             <div className="flex items-center justify-between gap-3 p-3 rounded-xl sf-surface-alt border sf-border">
               <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
                 <input
@@ -7152,3 +7161,4 @@ export default function App() {
     </div>
   );
 }
+
