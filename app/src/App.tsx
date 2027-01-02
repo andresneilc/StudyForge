@@ -464,6 +464,19 @@ function stripHtml(html = '') {
     .trim();
 }
 
+function sanitizeNoteHtml(html = '') {
+  if (typeof document === 'undefined') return html;
+  const root = document.createElement('div');
+  root.innerHTML = html;
+  root.querySelectorAll('script, style, iframe, object, embed').forEach((el) => el.remove());
+  root.querySelectorAll('*').forEach((el) => {
+    Array.from(el.attributes).forEach((attr) => {
+      if (attr.name.toLowerCase().startsWith('on')) el.removeAttribute(attr.name);
+    });
+  });
+  return root.innerHTML;
+}
+
 function normalizeConceptKey(str = '') {
   return String(str)
     .toLowerCase()
@@ -890,7 +903,7 @@ function resolveQuestionConceptKey(q, notebook) {
 }
 
 // ============================================================================
-// INTENT- & SPELLING-PRESERVING GRAMMAR + AUTO-ORGANIZE ENGINE
+// INTENT- & SPELLING-PRESERVING GRAMMAR + AUTO-ORGANIZE ENGINE (FALLBACK)
 // ============================================================================
 function fixGrammarPreservingSpelling(rawText = '') {
   let text = String(rawText || '').replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
@@ -950,7 +963,6 @@ function fixGrammarPreservingSpelling(rawText = '') {
 
   text = text.replace(/^([a-z])/, (c) => c.toUpperCase());
   text = text.replace(/([.!?]\s+)([a-z])/g, (_, lead, c) => `${lead}${c.toUpperCase()}`);
-
   text = text.replace(/__MASK_(\d+)__/g, (_, idx) => masks[Number(idx)] || '');
 
   const wordCount = text.split(/\s+/).length;
@@ -1743,7 +1755,7 @@ function findRelevantContext(query = '', notesHtml = '', sources = []) {
 }
 
 // ============================================================================
-// EXAM-GRADE ASSESSMENT GENERATOR (SCENARIOS, CONTRAST, EXCEPT, SEQUENCE, RUBRICS)
+// EXAM-GRADE ASSESSMENT GENERATOR (FALLBACK)
 // ============================================================================
 function parseTeacherStyleProfile(refQuizText = '') {
   const txt = String(refQuizText || '');
@@ -2201,7 +2213,7 @@ function generateLocalQuestions({
 }
 
 // ============================================================================
-// EXPLAINER, NATURAL VOICE TTS, & REVERSE-FEYNMAN ORAL DEFENSE ENGINE
+// EXPLAINER, NATURAL VOICE TTS, & REVERSE-FEYNMAN ORAL DEFENSE ENGINE (FALLBACK)
 // ============================================================================
 function buildLocalExplanation(prompt, mode, notebook) {
   const cleanPrompt = prompt.trim() || notebook?.title || 'Core Concept';
@@ -2593,7 +2605,7 @@ function formatTimerClock(totalSeconds = 0) {
 }
 
 // ============================================================================
-// INTERACTIVE CONCEPT WEB GRAPH BUILDER
+// INTERACTIVE CONCEPT WEB GRAPH BUILDER & AI GATEWAY HELPERS
 // ============================================================================
 function buildConceptWebData(notebook) {
   const pairs = extractTermPairs(
@@ -2726,6 +2738,128 @@ function buildConceptWebData(notebook) {
   return { nodes, edges, sections };
 }
 
+async function callStudyAI(task, payload) {
+  const res = await fetch('/api/ai', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task, payload }),
+  });
+  if (!res.ok) throw new Error(`AI HTTP ${res.status}`);
+  return await res.json();
+}
+
+function getNotebookAIContext(notebook, query = '') {
+  const notesText = stripHtml(notebook?.notesHtml || '').slice(0, 14000);
+  const sources = (notebook?.sources || []).filter(
+    (s) => s?.content && !/^saved video reference link:/i.test(s.content)
+  );
+  const { snippet } = query
+    ? findRelevantContext(query, notebook?.notesHtml || '', sources)
+    : { snippet: '' };
+  const sourceText = sources
+    .map((s) => `[${s.name}]\n${String(s.content).slice(0, 4000)}`)
+    .join('\n\n')
+    .slice(0, 14000);
+
+  return { notesText, sourceText, focusedSnippet: snippet };
+}
+
+function layoutConceptWebFromAI(aiWeb, conceptStats = {}) {
+  const rawNodes = Array.isArray(aiWeb?.nodes) ? aiWeb.nodes.slice(0, 18) : [];
+  if (rawNodes.length === 0) return null;
+
+  const sectionMap = new Map();
+  rawNodes.forEach((n, idx) => {
+    const sec = (n.section || 'Core Concepts').trim();
+    if (!sectionMap.has(sec)) sectionMap.set(sec, []);
+    sectionMap.get(sec).push({ item: n, idx });
+  });
+
+  const sections = Array.from(sectionMap.keys());
+  const cx = 380;
+  const cy = 220;
+  const nodes = [];
+
+  sections.forEach((secName, sIdx) => {
+    const members = sectionMap.get(secName);
+    const secAngle = (sIdx / Math.max(1, sections.length)) * Math.PI * 2 - Math.PI / 2;
+    const clusterX = cx + Math.cos(secAngle) * (sections.length === 1 ? 0 : 195);
+    const clusterY = cy + Math.sin(secAngle) * (sections.length === 1 ? 0 : 115);
+    const ringRx =
+      sections.length === 1
+        ? Math.min(255, 110 + members.length * 14)
+        : Math.min(125, 58 + members.length * 10);
+    const ringRy =
+      sections.length === 1
+        ? Math.min(155, 78 + members.length * 8)
+        : Math.min(82, 42 + members.length * 6);
+
+    members.forEach(({ item, idx }, mIdx) => {
+      const mAngle =
+        members.length === 1 ? secAngle : secAngle + (mIdx / members.length) * Math.PI * 2;
+      const x = Math.max(
+        76,
+        Math.min(
+          684,
+          Math.round(members.length === 1 ? clusterX : clusterX + Math.cos(mAngle) * ringRx)
+        )
+      );
+      const y = Math.max(
+        46,
+        Math.min(
+          394,
+          Math.round(members.length === 1 ? clusterY : clusterY + Math.sin(mAngle) * ringRy)
+        )
+      );
+      const conceptKey = normalizeConceptKey(item.front);
+      const heat = evaluateConceptHeat(conceptStats[conceptKey]);
+
+      nodes.push({
+        id: `node-ai-${idx}-${conceptKey.replace(/\s+/g, '-')}`,
+        front: item.front,
+        back: item.back,
+        section: secName,
+        sourceName: item.sourceName || null,
+        conceptKey,
+        heatLevel: heat ? heat.level : 'neutral',
+        heatLabel: heat ? heat.label : 'Unquizzed',
+        heatReason: heat ? heat.reason : 'Not quizzed yet — click Quiz Cluster to test it',
+        keywords: extractMeaningfulKeywords(`${item.front} ${item.back}`),
+        x,
+        y,
+      });
+    });
+  });
+
+  const findNode = (label) => {
+    const k = normalizeConceptKey(label);
+    return (
+      nodes.find((n) => n.conceptKey === k) ||
+      nodes.find((n) => n.conceptKey.includes(k) || k.includes(n.conceptKey))
+    );
+  };
+
+  const edges = [];
+  const edgeKeys = new Set();
+  (aiWeb.edges || []).forEach((e) => {
+    const a = findNode(e.sourceFront);
+    const b = findNode(e.targetFront);
+    if (!a || !b || a.id === b.id) return;
+    const key = a.id < b.id ? `${a.id}__${b.id}` : `${b.id}__${a.id}`;
+    if (edgeKeys.has(key)) return;
+    edgeKeys.add(key);
+    edges.push({
+      id: key,
+      source: a.id,
+      target: b.id,
+      type: e.type === 'section' ? 'section' : 'cross',
+      reason: e.reason || 'Related concept',
+    });
+  });
+
+  return { nodes, edges, sections };
+}
+
 // ============================================================================
 // MAIN APPLICATION COMPONENT
 // ============================================================================
@@ -2738,7 +2872,7 @@ export default function App() {
 
   const [user, setUser] = useState(null);
   const [cloudHydrated, setCloudHydrated] = useState(!db);
-  const [saveStatus, setSaveStatus] = useState(db ? 'connecting' : 'saved'); // 'connecting' | 'saving' | 'saved' | 'error'
+  const [saveStatus, setSaveStatus] = useState(db ? 'connecting' : 'saved');
   const [lastSavedAt, setLastSavedAt] = useState(() => initialLocal?.updatedAt || null);
   const isHydratingFromCloudRef = useRef(false);
   const lastPersistedJsonRef = useRef(null);
@@ -2803,6 +2937,17 @@ export default function App() {
   const [confirmDeleteFolderId, setConfirmDeleteFolderId] = useState(null);
   const [draggedNbId, setDraggedNbId] = useState(null);
   const [dragOverFolderId, setDragOverFolderId] = useState(null);
+
+  // AI Loading States
+  const [isOrganizing, setIsOrganizing] = useState(false);
+  const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
+  const [isGradingFrq, setIsGradingFrq] = useState(false);
+  const [isExplaining, setIsExplaining] = useState(false);
+  const [isAskingFollowUp, setIsAskingFollowUp] = useState(false);
+  const [isGradingFeynman, setIsGradingFeynman] = useState(false);
+  const [isGradingFeynmanReply, setIsGradingFeynmanReply] = useState(false);
+  const [aiWebByNotebook, setAiWebByNotebook] = useState({});
+  const [isMappingWeb, setIsMappingWeb] = useState(false);
 
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
@@ -3014,7 +3159,7 @@ export default function App() {
   };
 
   // ============================================================================
-  // TAB 1: NOTES & SOURCES (RICH EDITOR, AUTO-ORGANIZE, HEATMAP, FILE UPLOAD)
+  // TAB 1: NOTES & SOURCES (RICH EDITOR, AI AUTO-ORGANIZE, HEATMAP, FILE UPLOAD)
   // ============================================================================
   const editorRef = useRef(null);
   const isInternalEditRef = useRef(false);
@@ -3106,13 +3251,36 @@ export default function App() {
     handleEditorInput();
   };
 
-  const handleAutoOrganize = () => {
+  const handleAutoOrganize = async () => {
     const currentHtml = editorRef.current ? editorRef.current.innerHTML : activeNotebook?.notesHtml || '';
     if (!stripHtml(currentHtml)) {
       showToast('Type or paste some notes first before Auto-Organizing.', 'warn');
       return;
     }
-    const result = autoOrganizeNotesHtml(currentHtml);
+
+    setIsOrganizing(true);
+    let result = null;
+    try {
+      const { notesText, sourceText } = getNotebookAIContext(activeNotebook);
+      const aiRes = await callStudyAI('organize', {
+        title: activeNotebook?.title,
+        subject: activeNotebook?.subject,
+        notesText,
+        sourceText,
+      });
+      if (aiRes?.html) {
+        result = { ...aiRes, html: sanitizeNoteHtml(aiRes.html) };
+      }
+    } catch {
+      // Fall back to local organizer
+    } finally {
+      setIsOrganizing(false);
+    }
+
+    if (!result) {
+      result = autoOrganizeNotesHtml(currentHtml);
+    }
+
     setUndoStack((s) => [...s.slice(-19), currentHtml]);
     setRedoStack([]);
     isInternalEditRef.current = false;
@@ -3193,7 +3361,7 @@ export default function App() {
   };
 
   // ============================================================================
-  // TAB 2: QUIZ & PRACTICE (CONFIDENCE CALIBRATION + OVERCONFIDENCE REPORT)
+  // TAB 2: QUIZ & PRACTICE (AI QUESTION GEN + SEMANTIC FRQ GRADING + FALLBACK)
   // ============================================================================
   const [quizCount, setQuizCount] = useState(6);
   const [quizDifficulty, setQuizDifficulty] = useState('Hard');
@@ -3238,16 +3406,53 @@ export default function App() {
   };
 
   const startFreshAssessment = useCallback(
-    (focusTerms = []) => {
-      const generated = generateLocalQuestions({
-        notebook: activeNotebook,
-        count: focusTerms.length > 0 ? Math.min(8, Math.max(3, focusTerms.length)) : quizCount,
-        difficulty: quizDifficulty,
-        types: quizTypes,
-        refQuizText: activeNotebook?.refQuizText || '',
-        previousQuestions: quizQuestions,
-        focusTerms,
-      });
+    async (focusTerms = []) => {
+      const { notesText, sourceText } = getNotebookAIContext(activeNotebook);
+      if (!notesText && !sourceText) {
+        showToast('Add some notes or upload a PDF/Word source first to generate a quiz.', 'warn');
+        setActiveTab('notes');
+        return;
+      }
+
+      const targetCount =
+        focusTerms.length > 0 ? Math.min(8, Math.max(3, focusTerms.length)) : quizCount;
+      setIsGeneratingQuiz(true);
+      let generated = [];
+
+      try {
+        const aiRes = await callStudyAI('quiz', {
+          topic: activeNotebook?.title,
+          subject: activeNotebook?.subject,
+          count: targetCount,
+          difficulty: quizDifficulty,
+          allowedTypes: quizTypes,
+          focusTerms,
+          conceptStats: activeNotebook?.conceptStats || {},
+          teacherStyleSample: activeNotebook?.refQuizText || '',
+          avoidRepeatingStems: quizQuestions.map((q) => q.question),
+          notesText,
+          sourceText,
+        });
+        if (Array.isArray(aiRes?.questions) && aiRes.questions.length > 0) {
+          generated = aiRes.questions;
+        }
+      } catch {
+        // Fall back to local generator
+      } finally {
+        setIsGeneratingQuiz(false);
+      }
+
+      if (generated.length === 0) {
+        generated = generateLocalQuestions({
+          notebook: activeNotebook,
+          count: targetCount,
+          difficulty: quizDifficulty,
+          types: quizTypes,
+          refQuizText: activeNotebook?.refQuizText || '',
+          previousQuestions: quizQuestions,
+          focusTerms,
+        });
+      }
 
       if (generated.length === 0) {
         showToast('Add some notes or upload a PDF/Word source first to generate a quiz.', 'warn');
@@ -3274,12 +3479,13 @@ export default function App() {
     [activeNotebook, quizCount, quizDifficulty, quizTypes, quizQuestions, showToast]
   );
 
-  const handleSubmitAnswer = () => {
+  const handleSubmitAnswer = async () => {
     const q = quizQuestions[quizIndex];
     if (!q) return;
 
     let userAnswer = selectedAnswer;
     let isCorrect = false;
+    let customExplanation = q.explanation;
 
     if (q.type === 'short') {
       userAnswer = shortAnswerInput.trim();
@@ -3287,16 +3493,38 @@ export default function App() {
         showToast('Type your response before checking.', 'warn');
         return;
       }
-      const userNorm = ` ${normalizeConceptKey(userAnswer)} `;
-      const rubric =
-        q.rubricKeywords && q.rubricKeywords.length > 0
-          ? q.rubricKeywords
-          : extractMeaningfulKeywords(q.correctAnswer).slice(0, 6);
-      const hits = rubric.filter((kw) => userNorm.includes(kw));
-      isCorrect =
-        rubric.length > 0
-          ? hits.length >= Math.max(1, Math.ceil(rubric.length * 0.35)) && userAnswer.split(/\s+/).length >= 5
-          : userAnswer.length >= 18;
+      setIsGradingFrq(true);
+      let gradedByAi = false;
+      try {
+        const aiGrade = await callStudyAI('grade_frq', {
+          subject: activeNotebook?.subject,
+          question: q.question,
+          correctAnswer: q.correctAnswer,
+          studentAnswer: userAnswer,
+        });
+        if (typeof aiGrade?.isCorrect === 'boolean') {
+          isCorrect = aiGrade.isCorrect;
+          customExplanation = `${aiGrade.feedback} (Score: ${aiGrade.scorePct}%) — Rubric: ${q.explanation}`;
+          gradedByAi = true;
+        }
+      } catch {
+        // Fall back to rubric keyword matching
+      } finally {
+        setIsGradingFrq(false);
+      }
+
+      if (!gradedByAi) {
+        const userNorm = ` ${normalizeConceptKey(userAnswer)} `;
+        const rubric =
+          q.rubricKeywords && q.rubricKeywords.length > 0
+            ? q.rubricKeywords
+            : extractMeaningfulKeywords(q.correctAnswer).slice(0, 6);
+        const hits = rubric.filter((kw) => userNorm.includes(kw));
+        isCorrect =
+          rubric.length > 0
+            ? hits.length >= Math.max(1, Math.ceil(rubric.length * 0.35)) && userAnswer.split(/\s+/).length >= 5
+            : userAnswer.length >= 18;
+      }
     } else {
       if (!selectedAnswer) {
         showToast('Pick an answer choice first.', 'warn');
@@ -3358,7 +3586,7 @@ export default function App() {
       question: q.question,
       userAnswer,
       correctAnswer: q.correctAnswer,
-      explanation: q.explanation,
+      explanation: customExplanation,
       isCorrect,
       confidence,
       bucket,
@@ -3381,9 +3609,8 @@ export default function App() {
       setLastResult(null);
     }
   };
-
   // ============================================================================
-  // TAB 3: EXPLAIN (CONCEPT EXPLAINER, NATURAL TTS, & REVERSE-FEYNMAN DEFENSE)
+  // TAB 3: EXPLAIN (AI CONCEPT EXPLAINER, NATURAL TTS, & REVERSE-FEYNMAN DEFENSE)
   // ============================================================================
   const [explainSubMode, setExplainSubMode] = useState('explainer'); // 'explainer' | 'feynman'
   const [explainPrompt, setExplainPrompt] = useState('');
@@ -3486,7 +3713,7 @@ export default function App() {
   };
 
   const handleGenerateExplanation = useCallback(
-    (customPrompt = null, customMode = null) => {
+    async (customPrompt = null, customMode = null) => {
       handleStopSpeaking();
       const targetPrompt =
         (customPrompt !== null ? customPrompt : explainPrompt).trim() ||
@@ -3495,31 +3722,81 @@ export default function App() {
       const targetMode = customMode || explainMode;
       setExplainPrompt(targetPrompt);
       setExplainMode(targetMode);
-      const built = buildLocalExplanation(targetPrompt, targetMode, activeNotebook);
-      setExplanation(built);
       setFollowUpHistory([]);
       setExplainSubMode('explainer');
       setActiveTab('explain');
+      setIsExplaining(true);
+
+      let built = null;
+      try {
+        const { notesText, sourceText, focusedSnippet } = getNotebookAIContext(
+          activeNotebook,
+          targetPrompt
+        );
+        built = await callStudyAI('explain', {
+          concept: targetPrompt,
+          mode: targetMode,
+          subject: activeNotebook?.subject,
+          title: activeNotebook?.title,
+          focusedSnippet,
+          notesText,
+          sourceText,
+        });
+      } catch {
+        // Fall back to local explainer
+      } finally {
+        setIsExplaining(false);
+      }
+
+      setExplanation(built || buildLocalExplanation(targetPrompt, targetMode, activeNotebook));
     },
     [explainPrompt, explainMode, activeNotebook, handleStopSpeaking]
   );
 
-  const handleAskFollowUp = (e) => {
+  const handleAskFollowUp = async (e) => {
     e.preventDefault();
     const q = followUpInput.trim();
     if (!q) return;
-    const { snippet, matchedOrigins } = findRelevantContext(
-      `${explanation?.title || ''} ${q}`,
-      activeNotebook?.notesHtml || '',
-      activeNotebook?.sources || []
-    );
-    const answer = snippet
-      ? `Based on ${matchedOrigins.join(', ')}: ${snippet}`
-      : `Good follow-up! Check how "${q}" connects back to the core mechanism of ${
-          explanation?.title || activeNotebook?.title || 'this topic'
-        }, and add any missing detail straight into your Notes.`;
-    setFollowUpHistory((prev) => [...prev, { question: q, answer, origins: matchedOrigins }]);
     setFollowUpInput('');
+    setIsAskingFollowUp(true);
+
+    let reply = null;
+    try {
+      const { notesText, sourceText } = getNotebookAIContext(
+        activeNotebook,
+        `${explanation?.title || ''} ${q}`
+      );
+      reply = await callStudyAI('followup', {
+        concept: explanation?.title,
+        question: q,
+        history: followUpHistory.slice(-6),
+        notesText,
+        sourceText,
+      });
+    } catch {
+      // Fall back to local snippet search
+    } finally {
+      setIsAskingFollowUp(false);
+    }
+
+    if (reply?.answer) {
+      setFollowUpHistory((prev) => [
+        ...prev,
+        { question: q, answer: reply.answer, origins: reply.origins || [] },
+      ]);
+    } else {
+      const { snippet, matchedOrigins } = findRelevantContext(
+        `${explanation?.title || ''} ${q}`,
+        activeNotebook?.notesHtml || '',
+        activeNotebook?.sources || []
+      );
+      const answer = snippet
+        ? `Based on ${matchedOrigins.join(', ')}: ${snippet}`
+        : `Good follow-up! Check how "${q}" connects back to the core mechanism of ${
+            explanation?.title || activeNotebook?.title || 'this topic'
+          }, and add any missing detail straight into your Notes.`;
+      setFollowUpHistory((prev) => [...prev, { question: q, answer, origins: matchedOrigins }]);
+    }
   };
 
   const stopRecording = useCallback(() => {
@@ -3580,7 +3857,6 @@ export default function App() {
     }
   };
 
-  // Countdown timer for Reverse-Feynman recording
   useEffect(() => {
     if (!isRecording) return;
     const id = setInterval(() => {
@@ -3589,7 +3865,6 @@ export default function App() {
     return () => clearInterval(id);
   }, [isRecording]);
 
-  // Stop recording cleanly when timer hits 0 (side-effect safe)
   useEffect(() => {
     if (isRecording && feynmanSecondsLeft === 0) {
       stopRecording();
@@ -3597,28 +3872,78 @@ export default function App() {
     }
   }, [isRecording, feynmanSecondsLeft, stopRecording, showToast]);
 
-  const handleEvaluateFeynman = () => {
+  const handleEvaluateFeynman = async () => {
     if (isRecording) stopRecording();
-    if (!feynmanTranscript.trim() || feynmanTranscript.trim().split(/\s+/).length < 6) {
+    const clean = feynmanTranscript.trim();
+    const wordCount = clean ? clean.split(/\s+/).filter(Boolean).length : 0;
+    if (!clean || wordCount < 6) {
       showToast('Speak or type at least a sentence explaining the concept first.', 'warn');
       return;
     }
+
+    const topic = feynmanTopic || activeNotebook?.title || 'Core Concept';
     const elapsed = feynmanUsedMic ? Math.max(5, 60 - feynmanSecondsLeft) : 0;
-    const result = evaluateReverseFeynmanDefense({
-      topic: feynmanTopic || activeNotebook?.title || 'Core Concept',
-      transcript: feynmanTranscript,
-      durationSec: elapsed,
-      notebook: activeNotebook,
-    });
-    setFeynmanResult(result);
+    const wpm = elapsed >= 5 ? Math.round((wordCount / elapsed) * 60) : null;
+
+    setIsGradingFeynman(true);
+    let aiResult = null;
+    try {
+      const { notesText, sourceText } = getNotebookAIContext(activeNotebook, topic);
+      aiResult = await callStudyAI('feynman', {
+        topic,
+        transcript: clean,
+        notesText,
+        sourceText,
+      });
+    } catch {
+      // Fall back to local evaluator
+    } finally {
+      setIsGradingFeynman(false);
+    }
+
+    if (aiResult?.professorQuestion) {
+      setFeynmanResult({
+        ...aiResult,
+        wordCount,
+        sentenceCount: splitSentencesSafely(clean).length,
+        wpm,
+      });
+    } else {
+      setFeynmanResult(
+        evaluateReverseFeynmanDefense({
+          topic,
+          transcript: clean,
+          durationSec: elapsed,
+          notebook: activeNotebook,
+        })
+      );
+    }
     setFeynmanFollowUpInput('');
     setFeynmanFollowUpFeedback('');
   };
 
-  const handleSubmitProfessorAnswer = (e) => {
+  const handleSubmitProfessorAnswer = async (e) => {
     e.preventDefault();
     const ans = feynmanFollowUpInput.trim();
     if (!ans || !feynmanResult) return;
+
+    setIsGradingFeynmanReply(true);
+    try {
+      const aiReply = await callStudyAI('feynman_followup', {
+        professorQuestion: feynmanResult.professorQuestion,
+        targetConcept: feynmanResult.professorTarget,
+        studentReply: ans,
+      });
+      if (aiReply?.feedback) {
+        setFeynmanFollowUpFeedback(aiReply.feedback);
+        return;
+      }
+    } catch {
+      // Fall back to keyword check
+    } finally {
+      setIsGradingFeynmanReply(false);
+    }
+
     const target = feynmanResult.professorTarget;
     const targetKws = extractMeaningfulKeywords(`${target?.front || ''} ${target?.back || ''}`);
     const normAns = ` ${normalizeConceptKey(ans)} `;
@@ -3635,7 +3960,7 @@ export default function App() {
   };
 
   // ============================================================================
-  // TAB 4: EXPLORE MORE (CONCEPT WEB, CURATED VIDEOS, & INDEX CARDS)
+  // TAB 4: EXPLORE MORE (CONCEPT WEB + AI SEMANTIC LINKS, VIDEOS, INDEX CARDS)
   // ============================================================================
   const [exploreQuery, setExploreQuery] = useState('');
   const [flashcardIndex, setFlashcardIndex] = useState(0);
@@ -3655,10 +3980,56 @@ export default function App() {
     setWebFilter('all');
   }, [activeNotebook?.id]);
 
-  const conceptWeb = useMemo(
+  const localConceptWeb = useMemo(
     () => buildConceptWebData(activeNotebook),
     [activeNotebook]
   );
+
+  const rawAiWeb = aiWebByNotebook[activeNotebook?.id];
+  const conceptWeb = useMemo(() => {
+    if (!rawAiWeb) return localConceptWeb;
+    const stats = activeNotebook?.conceptStats || {};
+    return {
+      ...rawAiWeb,
+      nodes: rawAiWeb.nodes.map((node) => {
+        const heat = evaluateConceptHeat(stats[node.conceptKey]);
+        return {
+          ...node,
+          heatLevel: heat ? heat.level : 'neutral',
+          heatLabel: heat ? heat.label : 'Unquizzed',
+          heatReason: heat ? heat.reason : 'Not quizzed yet — click Quiz Cluster to test it',
+        };
+      }),
+    };
+  }, [rawAiWeb, localConceptWeb, activeNotebook?.conceptStats]);
+
+  const handleBuildAIConceptWeb = async () => {
+    const { notesText, sourceText } = getNotebookAIContext(activeNotebook);
+    if (!notesText && !sourceText) {
+      showToast('Add notes or upload a source first.', 'warn');
+      return;
+    }
+    setIsMappingWeb(true);
+    try {
+      const aiWeb = await callStudyAI('concept_web', {
+        title: activeNotebook?.title,
+        subject: activeNotebook?.subject,
+        notesText,
+        sourceText,
+      });
+      const laidOut = layoutConceptWebFromAI(aiWeb, activeNotebook?.conceptStats || {});
+      if (laidOut) {
+        setAiWebByNotebook((prev) => ({ ...prev, [activeNotebook.id]: laidOut }));
+        setWebNodePositions({});
+        setSelectedWebNodeId(null);
+        showToast(`AI mapped ${laidOut.nodes.length} concepts and ${laidOut.edges.length} semantic links.`);
+      }
+    } catch {
+      showToast('AI mapping unavailable — showing local Concept Web.', 'warn');
+    } finally {
+      setIsMappingWeb(false);
+    }
+  };
 
   const activeWebNode = useMemo(() => {
     if (conceptWeb.nodes.length === 0) return null;
@@ -4036,7 +4407,6 @@ export default function App() {
     };
   }, [persistWorkspaceNow]);
 
-  // Tick down every second while running
   useEffect(() => {
     if (!timerRunning) return;
     const intervalId = setInterval(() => {
@@ -4045,7 +4415,6 @@ export default function App() {
     return () => clearInterval(intervalId);
   }, [timerRunning]);
 
-  // Handle phase completion & repeating Study <-> Break loop
   useEffect(() => {
     if (!timerRunning || timerSecondsLeft > 0) return;
 
@@ -4846,10 +5215,15 @@ export default function App() {
                 </div>
                 <button
                   onClick={() => startFreshAssessment()}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold sf-accent-bg shadow-sm hover:opacity-95 transition"
+                  disabled={isGeneratingQuiz}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold sf-accent-bg shadow-sm hover:opacity-95 transition disabled:opacity-60"
                 >
-                  <Brain className="w-4 h-4" />
-                  Quick Quiz
+                  {isGeneratingQuiz ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Brain className="w-4 h-4" />
+                  )}
+                  {isGeneratingQuiz ? 'Building...' : 'Quick Quiz'}
                 </button>
               </div>
             </div>
@@ -4893,11 +5267,16 @@ export default function App() {
                       <div className="w-px h-5 mx-1 sf-border bg-current opacity-15" />
                       <button
                         onClick={handleAutoOrganize}
-                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold sf-accent-soft hover:opacity-90 transition"
-                        title="Clean grammar, structure bullets, and bold key terms without altering your spelling"
+                        disabled={isOrganizing}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold sf-accent-soft hover:opacity-90 transition disabled:opacity-60"
+                        title="Organize messy notes with AI into clean sections and bolded terms"
                       >
-                        <Wand2 className="w-3.5 h-3.5" />
-                        Auto-Organize
+                        {isOrganizing ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Wand2 className="w-3.5 h-3.5" />
+                        )}
+                        {isOrganizing ? 'Organizing...' : 'Auto-Organize'}
                       </button>
                       <button
                         onClick={handleUndo}
@@ -4975,7 +5354,8 @@ export default function App() {
                               onClick={() =>
                                 startFreshAssessment(heatmapData.weakItems.map((w) => w.term))
                               }
-                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold sf-accent-bg"
+                              disabled={isGeneratingQuiz}
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold sf-accent-bg disabled:opacity-60"
                             >
                               <Flame className="w-3.5 h-3.5" />
                               Drill These Weak Spots
@@ -5232,10 +5612,15 @@ export default function App() {
 
                     <button
                       onClick={() => startFreshAssessment()}
-                      className="ml-auto flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs sm:text-sm font-bold sf-accent-bg shadow-sm hover:opacity-95 transition"
+                      disabled={isGeneratingQuiz}
+                      className="ml-auto flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs sm:text-sm font-bold sf-accent-bg shadow-sm hover:opacity-95 transition disabled:opacity-60"
                     >
-                      <Brain className="w-4 h-4" />
-                      Generate Assessment
+                      {isGeneratingQuiz ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Brain className="w-4 h-4" />
+                      )}
+                      {isGeneratingQuiz ? 'Generating...' : 'Generate Assessment'}
                     </button>
                   </div>
 
@@ -5282,10 +5667,15 @@ export default function App() {
                     </p>
                     <button
                       onClick={() => startFreshAssessment()}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold sf-accent-bg shadow-sm hover:opacity-95 transition"
+                      disabled={isGeneratingQuiz}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold sf-accent-bg shadow-sm hover:opacity-95 transition disabled:opacity-60"
                     >
-                      <Play className="w-4 h-4" />
-                      Start Practice Assessment
+                      {isGeneratingQuiz ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Play className="w-4 h-4" />
+                      )}
+                      {isGeneratingQuiz ? 'Generating Questions...' : 'Start Practice Assessment'}
                     </button>
                   </div>
                 ) : quizFinished ? (
@@ -5310,7 +5700,8 @@ export default function App() {
                                 quizSummaryStats.blindSpots.map((b) => b.concept)
                               )
                             }
-                            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-[#C44536] text-white"
+                            disabled={isGeneratingQuiz}
+                            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-[#C44536] text-white disabled:opacity-60"
                           >
                             <Flame className="w-3.5 h-3.5" />
                             Drill Blind Spots ({quizSummaryStats.blindSpots.length})
@@ -5318,10 +5709,15 @@ export default function App() {
                         )}
                         <button
                           onClick={() => startFreshAssessment()}
-                          className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold sf-accent-bg"
+                          disabled={isGeneratingQuiz}
+                          className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold sf-accent-bg disabled:opacity-60"
                         >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          New Assessment
+                          {isGeneratingQuiz ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          )}
+                          {isGeneratingQuiz ? 'Building...' : 'New Assessment'}
                         </button>
                       </div>
                     </div>
@@ -5443,7 +5839,7 @@ export default function App() {
                         {q.type === 'short' ? (
                           <textarea
                             rows={4}
-                            disabled={answerSubmitted}
+                            disabled={answerSubmitted || isGradingFrq}
                             value={shortAnswerInput}
                             onChange={(e) => setShortAnswerInput(e.target.value)}
                             placeholder="Write your concise, exam-ready explanation with specific mechanisms..."
@@ -5507,9 +5903,11 @@ export default function App() {
 
                             <button
                               onClick={handleSubmitAnswer}
-                              className="px-5 py-2 rounded-xl text-sm font-bold sf-accent-bg shadow-sm hover:opacity-95 transition"
+                              disabled={isGradingFrq}
+                              className="flex items-center gap-1.5 px-5 py-2 rounded-xl text-sm font-bold sf-accent-bg shadow-sm hover:opacity-95 transition disabled:opacity-60"
                             >
-                              Check Answer
+                              {isGradingFrq && <Loader2 className="w-4 h-4 animate-spin" />}
+                              {isGradingFrq ? 'Grading...' : 'Check Answer'}
                             </button>
                           </div>
                         )}
@@ -5632,10 +6030,15 @@ export default function App() {
                         </div>
                         <button
                           type="submit"
-                          className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold sf-accent-bg"
+                          disabled={isExplaining}
+                          className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold sf-accent-bg disabled:opacity-60"
                         >
-                          <Sparkles className="w-4 h-4" />
-                          Explain
+                          {isExplaining ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Sparkles className="w-4 h-4" />
+                          )}
+                          {isExplaining ? 'Thinking...' : 'Explain'}
                         </button>
                       </form>
 
@@ -5648,7 +6051,8 @@ export default function App() {
                             <button
                               key={c}
                               onClick={() => handleGenerateExplanation(c, explainMode)}
-                              className="px-2.5 py-1 rounded-lg sf-surface-alt border sf-border text-xs font-semibold hover:opacity-80 transition"
+                              disabled={isExplaining}
+                              className="px-2.5 py-1 rounded-lg sf-surface-alt border sf-border text-xs font-semibold hover:opacity-80 transition disabled:opacity-50"
                             >
                               {c}
                             </button>
@@ -5656,6 +6060,15 @@ export default function App() {
                         </div>
                       )}
                     </section>
+
+                    {isExplaining && !explanation && (
+                      <section className="sf-surface border sf-border rounded-2xl p-10 text-center space-y-2.5 sf-muted">
+                        <Loader2 className="w-7 h-7 mx-auto animate-spin sf-accent-text" />
+                        <p className="text-xs font-semibold">
+                          Synthesizing explanation grounded in your notes &amp; sources...
+                        </p>
+                      </section>
+                    )}
 
                     {explanation && (
                       <section className="sf-surface border sf-border rounded-2xl p-6 shadow-sm space-y-5">
@@ -5756,10 +6169,15 @@ export default function App() {
                             />
                             <button
                               type="submit"
-                              className="flex items-center gap-1 px-4 py-2 rounded-xl sf-accent-bg text-xs font-bold"
+                              disabled={isAskingFollowUp}
+                              className="flex items-center gap-1 px-4 py-2 rounded-xl sf-accent-bg text-xs font-bold disabled:opacity-60"
                             >
-                              <Send className="w-3.5 h-3.5" />
-                              Ask
+                              {isAskingFollowUp ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Send className="w-3.5 h-3.5" />
+                              )}
+                              {isAskingFollowUp ? 'Asking...' : 'Ask'}
                             </button>
                           </form>
                           {followUpHistory.map((item, idx) => (
@@ -5852,10 +6270,15 @@ export default function App() {
                       </button>
                       <button
                         onClick={handleEvaluateFeynman}
-                        className="flex items-center gap-1.5 px-5 py-2 rounded-xl sf-accent-bg text-xs sm:text-sm font-bold"
+                        disabled={isGradingFeynman}
+                        className="flex items-center gap-1.5 px-5 py-2 rounded-xl sf-accent-bg text-xs sm:text-sm font-bold disabled:opacity-60"
                       >
-                        <CheckCircle2 className="w-4 h-4" />
-                        Grade My Defense
+                        {isGradingFeynman ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-4 h-4" />
+                        )}
+                        {isGradingFeynman ? 'Evaluating...' : 'Grade My Defense'}
                       </button>
                     </div>
 
@@ -5925,9 +6348,13 @@ export default function App() {
                             />
                             <button
                               type="submit"
-                              className="px-4 py-2 rounded-xl sf-accent-bg text-xs font-bold"
+                              disabled={isGradingFeynmanReply}
+                              className="flex items-center gap-1 px-4 py-2 rounded-xl sf-accent-bg text-xs font-bold disabled:opacity-60"
                             >
-                              Respond
+                              {isGradingFeynmanReply && (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              )}
+                              {isGradingFeynmanReply ? 'Checking...' : 'Respond'}
                             </button>
                           </form>
                           {feynmanFollowUpFeedback && (
@@ -5967,6 +6394,20 @@ export default function App() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={handleBuildAIConceptWeb}
+                        disabled={isMappingWeb}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold sf-accent-soft hover:opacity-90 transition disabled:opacity-60"
+                        title="Use AI to discover semantic cause-and-effect links across your notes and sources"
+                      >
+                        {isMappingWeb ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                        {isMappingWeb ? 'Mapping...' : 'AI Map Links'}
+                      </button>
+
                       <div className="flex rounded-xl border sf-border overflow-hidden p-0.5 sf-surface-alt text-xs">
                         <button
                           onClick={() => setWebFilter('all')}
@@ -6244,7 +6685,7 @@ export default function App() {
                                 </span>
                                 {activeWebNeighbors.length === 0 ? (
                                   <p className="text-[11px] sf-muted">
-                                    Standalone concept — add more related notes to link it.
+                                    Standalone concept — click AI Map Links or add related notes to link it.
                                   </p>
                                 ) : (
                                   <div className="flex flex-wrap gap-1.5">
@@ -6268,7 +6709,12 @@ export default function App() {
                                                 : accent.hex,
                                           }}
                                         />
-                                        {nb.front}
+                                        <span>{nb.front}</span>
+                                        {nb.linkReason && (
+                                          <span className="sf-mono text-[9px] sf-muted">
+                                            ({nb.linkReason})
+                                          </span>
+                                        )}
                                       </button>
                                     ))}
                                   </div>
@@ -6284,9 +6730,14 @@ export default function App() {
                                     ...activeWebNeighbors.map((n) => n.front),
                                   ])
                                 }
-                                className="w-full py-2 rounded-xl text-xs font-bold sf-accent-bg flex items-center justify-center gap-1.5 hover:opacity-95 transition"
+                                disabled={isGeneratingQuiz}
+                                className="w-full py-2 rounded-xl text-xs font-bold sf-accent-bg flex items-center justify-center gap-1.5 hover:opacity-95 transition disabled:opacity-60"
                               >
-                                <Brain className="w-3.5 h-3.5" />
+                                {isGeneratingQuiz ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Brain className="w-3.5 h-3.5" />
+                                )}
                                 Quiz This Cluster ({1 + activeWebNeighbors.length})
                               </button>
                               <div className="grid grid-cols-2 gap-2">
@@ -7161,4 +7612,3 @@ export default function App() {
     </div>
   );
 }
-
