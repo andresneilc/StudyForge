@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   BookOpen,
@@ -21,7 +22,6 @@ import {
   Flame,
   AlertTriangle,
   ShieldCheck,
-  EyeOff,
   ChevronRight,
   ChevronLeft,
   ChevronDown,
@@ -77,7 +77,7 @@ import {
 } from 'firebase/firestore';
 
 // ============================================================================
-// CLOUD PERSISTENCE INITIALIZATION
+// CLOUD & LOCAL PERSISTENCE INITIALIZATION
 // ============================================================================
 const firebaseConfig =
   typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
@@ -85,6 +85,7 @@ const firebaseApp = firebaseConfig ? initializeApp(firebaseConfig) : null;
 const auth = firebaseApp ? getAuth(firebaseApp) : null;
 const db = firebaseApp ? getFirestore(firebaseApp) : null;
 const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+const LOCAL_STORAGE_KEY = `studyforge_workspace_${appId}`;
 
 // ============================================================================
 // CONSTANTS & THEME PALETTES
@@ -2480,7 +2481,6 @@ function playTimerChime(nextPhase = 'break', chimeId = 'soft-chime') {
         break;
       }
       case 'marimba': {
-        // Warm, low-register wooden mallet percussion with a snappy 4th-harmonic knock & syncopated bounce
         const pattern = isBreak
           ? [
               { freq: 392.0, offset: 0.0 },
@@ -2495,7 +2495,6 @@ function playTimerChime(nextPhase = 'break', chimeId = 'soft-chime') {
               { freq: 440.0, offset: 0.35 },
             ];
         pattern.forEach(({ freq, offset }) => {
-          // Hollow resonant wood body
           playTone({
             freq,
             startOffset: offset,
@@ -2504,7 +2503,6 @@ function playTimerChime(nextPhase = 'break', chimeId = 'soft-chime') {
             peakGain: 0.19,
             attack: 0.004,
           });
-          // Quick woody mallet click (marimba ~4x overtone)
           playTone({
             freq: freq * 3.98,
             startOffset: offset,
@@ -2531,7 +2529,6 @@ function playTimerChime(nextPhase = 'break', chimeId = 'soft-chime') {
         break;
       }
       case 'bright-arpeggio': {
-        // Fast, sparkling high-octave harp/glockenspiel cascade
         const notes = isBreak
           ? [659.25, 783.99, 987.77, 1318.51, 1567.98]
           : [587.33, 739.99, 880.0, 1174.66, 1479.98];
@@ -2545,7 +2542,6 @@ function playTimerChime(nextPhase = 'break', chimeId = 'soft-chime') {
             peakGain: 0.1,
             attack: 0.008,
           });
-          // Crisp octave shimmer for sparkly brightness
           playTone({
             freq: freq * 2,
             startOffset: offset,
@@ -2620,7 +2616,6 @@ function buildConceptWebData(notebook) {
   const stats = notebook?.conceptStats || {};
   const limited = pairs.slice(0, 18);
 
-  // Group nodes by section so related concepts cluster naturally
   const sectionMap = new Map();
   limited.forEach((p, idx) => {
     const secName = (p.section || notebook?.title || 'Core Concepts').trim();
@@ -2690,7 +2685,6 @@ function buildConceptWebData(notebook) {
     });
   });
 
-  // Build edges: (1) sequential/same-section links and (2) cross-reference / keyword overlap links
   const edges = [];
   const edgeKeys = new Set();
   const addEdge = (a, b, type, reason) => {
@@ -2713,7 +2707,6 @@ function buildConceptWebData(notebook) {
       const aBackNorm = ` ${normalizeConceptKey(a.back)} `;
       const bBackNorm = ` ${normalizeConceptKey(b.back)} `;
 
-      // Direct mention in definition
       if (
         (b.conceptKey.length >= 4 && aBackNorm.includes(` ${b.conceptKey} `)) ||
         (a.conceptKey.length >= 4 && bBackNorm.includes(` ${a.conceptKey} `))
@@ -2722,7 +2715,6 @@ function buildConceptWebData(notebook) {
         continue;
       }
 
-      // Shared domain keywords across definitions
       const bSet = new Set(b.keywords);
       const shared = a.keywords.filter((k) => bSet.has(k));
       if (shared.length >= 2) {
@@ -2731,7 +2723,6 @@ function buildConceptWebData(notebook) {
     }
   }
 
-  // Ensure nodes within each section have a clean backbone chain
   sections.forEach((secName) => {
     const secNodes = nodes.filter((n) => n.section === secName);
     for (let i = 0; i < secNodes.length - 1; i++) {
@@ -2747,7 +2738,7 @@ function buildConceptWebData(notebook) {
 // ============================================================================
 export default function App() {
   const [user, setUser] = useState(null);
-  const [cloudHydrated, setCloudHydrated] = useState(!db);
+  const [cloudHydrated, setCloudHydrated] = useState(false);
   const [saveStatus, setSaveStatus] = useState(db ? 'connecting' : 'saved'); // 'connecting' | 'saving' | 'saved' | 'error'
   const [lastSavedAt, setLastSavedAt] = useState(null);
   const isHydratingFromCloudRef = useRef(false);
@@ -2963,29 +2954,29 @@ export default function App() {
   };
 
   const handleDeleteNotebook = (id) => {
-    setNotebooks((prev) => {
-      const remaining = prev.filter((n) => n.id !== id);
-      if (remaining.length === 0) {
-        const fallback = {
-          id: `nb-${Date.now()}`,
-          title: 'Untitled Study Notebook',
-          subject: 'General Studies',
-          folderId: null,
-          updatedAt: Date.now(),
-          notesHtml: '',
-          sources: [],
-          questions: [],
-          refQuizText: '',
-          conceptStats: {},
-        };
-        setActiveNotebookId(fallback.id);
-        return [fallback];
-      }
+    const remaining = notebooks.filter((n) => n.id !== id);
+    if (remaining.length === 0) {
+      const now = Date.now();
+      const fallback = {
+        id: `nb-${now}`,
+        title: 'Untitled Study Notebook',
+        subject: 'General Studies',
+        folderId: null,
+        updatedAt: now,
+        notesHtml: '',
+        sources: [],
+        questions: [],
+        refQuizText: '',
+        conceptStats: {},
+      };
+      setNotebooks([fallback]);
+      setActiveNotebookId(fallback.id);
+    } else {
+      setNotebooks(remaining);
       if (activeNotebookId === id) {
         setActiveNotebookId(remaining[0].id);
       }
-      return remaining;
-    });
+    }
     setConfirmDeleteNbId(null);
     showToast('Notebook deleted.');
   };
@@ -3360,7 +3351,6 @@ export default function App() {
       setLastResult(null);
     }
   };
-
   // ============================================================================
   // TAB 3: EXPLAIN (CONCEPT EXPLAINER, NATURAL TTS, & REVERSE-FEYNMAN DEFENSE)
   // ============================================================================
@@ -3381,11 +3371,13 @@ export default function App() {
   const [feynmanTopic, setFeynmanTopic] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [feynmanSecondsLeft, setFeynmanSecondsLeft] = useState(60);
+  const [feynmanUsedMic, setFeynmanUsedMic] = useState(false);
   const [feynmanTranscript, setFeynmanTranscript] = useState('');
   const [feynmanResult, setFeynmanResult] = useState(null);
   const [feynmanFollowUpInput, setFeynmanFollowUpInput] = useState('');
   const [feynmanFollowUpFeedback, setFeynmanFollowUpFeedback] = useState('');
   const recognitionRef = useRef(null);
+  const speechSessionRef = useRef(0);
 
   useEffect(() => {
     setExplanation(null);
@@ -3396,6 +3388,7 @@ export default function App() {
     setFeynmanFollowUpFeedback('');
     setFeynmanTopic('');
     setExplainPrompt('');
+    setFeynmanUsedMic(false);
   }, [activeNotebook?.id]);
 
   // Load natural voices for TTS
@@ -3415,6 +3408,7 @@ export default function App() {
   }, []);
 
   const handleStopSpeaking = useCallback(() => {
+    speechSessionRef.current += 1;
     if (typeof window !== 'undefined' && window.speechSynthesis) {
       window.speechSynthesis.cancel();
     }
@@ -3426,6 +3420,7 @@ export default function App() {
       showToast('Speech synthesis is unavailable in this browser.', 'warn');
       return;
     }
+    const sessionId = ++speechSessionRef.current;
     window.speechSynthesis.cancel();
     const segments = buildConversationalScript(explanation);
     if (segments.length === 0) return;
@@ -3435,6 +3430,7 @@ export default function App() {
 
     let idx = 0;
     const speakNext = () => {
+      if (speechSessionRef.current !== sessionId) return;
       if (idx >= segments.length) {
         setIsSpeaking(false);
         return;
@@ -3444,10 +3440,13 @@ export default function App() {
       utter.rate = speechRate;
       utter.pitch = 1.0;
       utter.onend = () => {
+        if (speechSessionRef.current !== sessionId) return;
         idx += 1;
         speakNext();
       };
-      utter.onerror = () => setIsSpeaking(false);
+      utter.onerror = () => {
+        if (speechSessionRef.current === sessionId) setIsSpeaking(false);
+      };
       window.speechSynthesis.speak(utter);
     };
     speakNext();
@@ -3456,7 +3455,10 @@ export default function App() {
   const handleGenerateExplanation = useCallback(
     (customPrompt = null, customMode = null) => {
       handleStopSpeaking();
-      const targetPrompt = (customPrompt !== null ? customPrompt : explainPrompt).trim() || activeNotebook?.title || 'Core Concept';
+      const targetPrompt =
+        (customPrompt !== null ? customPrompt : explainPrompt).trim() ||
+        activeNotebook?.title ||
+        'Core Concept';
       const targetMode = customMode || explainMode;
       setExplainPrompt(targetPrompt);
       setExplainMode(targetMode);
@@ -3539,6 +3541,7 @@ export default function App() {
       recognitionRef.current = rec;
       rec.start();
       setIsRecording(true);
+      setFeynmanUsedMic(true);
     } catch {
       showToast('Could not access microphone. Check browser permissions or type your defense below.', 'warn');
     }
@@ -3567,7 +3570,7 @@ export default function App() {
       showToast('Speak or type at least a sentence explaining the concept first.', 'warn');
       return;
     }
-    const elapsed = Math.max(5, 60 - feynmanSecondsLeft);
+    const elapsed = feynmanUsedMic ? Math.max(5, 60 - feynmanSecondsLeft) : 0;
     const result = evaluateReverseFeynmanDefense({
       topic: feynmanTopic || activeNotebook?.title || 'Core Concept',
       transcript: feynmanTranscript,
@@ -3663,8 +3666,17 @@ export default function App() {
     }));
   };
 
-  const handleWebPointerUp = () => {
-    if (draggingWebNodeId) setDraggingWebNodeId(null);
+  const handleWebPointerUp = (e) => {
+    if (draggingWebNodeId) {
+      setDraggingWebNodeId(null);
+      if (e?.pointerId !== undefined) {
+        try {
+          webSvgRef.current?.releasePointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore if not captured
+        }
+      }
+    }
   };
 
   const keyConcepts = useMemo(
@@ -3765,6 +3777,8 @@ export default function App() {
   const [showStudyTime, setShowStudyTime] = useState(false);
   const [studyMinutes, setStudyMinutes] = useState(25);
   const [breakMinutes, setBreakMinutes] = useState(5);
+  const [studyMinutesInput, setStudyMinutesInput] = useState('25');
+  const [breakMinutesInput, setBreakMinutesInput] = useState('5');
   const [timerPhase, setTimerPhase] = useState('study'); // 'study' | 'break'
   const [timerSecondsLeft, setTimerSecondsLeft] = useState(25 * 60);
   const [timerRunning, setTimerRunning] = useState(false);
@@ -3782,43 +3796,65 @@ export default function App() {
     }
   };
 
-  // 2. Load saved workspace automatically when user signs in
+  const applyWorkspaceSnapshot = useCallback((data) => {
+    if (!data || typeof data !== 'object') return;
+    isHydratingFromCloudRef.current = true;
+    if (Array.isArray(data.folders)) setFolders(data.folders);
+    if (Array.isArray(data.notebooks) && data.notebooks.length > 0) {
+      setNotebooks(data.notebooks);
+      const validActive = data.notebooks.some((n) => n.id === data.activeNotebookId)
+        ? data.activeNotebookId
+        : data.notebooks[0].id;
+      setActiveNotebookId(validActive);
+    }
+    if (Array.isArray(data.exams)) setExams(data.exams);
+    if (data.theme) setTheme(data.theme);
+    if (data.accentId) setAccentId(data.accentId);
+    if (data.themePresetId) setThemePresetId(data.themePresetId);
+    if (data.accentMode) setAccentMode(data.accentMode);
+    if (data.customAccentHex) setCustomAccentHex(data.customAccentHex);
+    if (Array.isArray(data.gradientColors) && data.gradientColors.length === 3) {
+      setGradientColors(data.gradientColors);
+    }
+    if (data.fontPairing) setFontPairing(data.fontPairing);
+    if (data.readingScale) setReadingScale(data.readingScale);
+    if (data.cardRadius) setCardRadius(data.cardRadius);
+    if (typeof data.ambientBg === 'boolean') setAmbientBg(data.ambientBg);
+    if (typeof data.preferredVoiceURI === 'string') setSelectedVoiceURI(data.preferredVoiceURI);
+    if (data.timerChime && TIMER_CHIMES.some((c) => c.id === data.timerChime)) {
+      setTimerChime(data.timerChime);
+    }
+    setLastSavedAt(data.updatedAt || Date.now());
+    setSaveStatus('saved');
+    setTimeout(() => {
+      isHydratingFromCloudRef.current = false;
+    }, 50);
+  }, []);
+
+  // 2. Load saved workspace automatically (Firestore or localStorage fallback)
   useEffect(() => {
-    if (!user || !db) return;
+    if (!db) {
+      try {
+        const raw =
+          typeof window !== 'undefined' ? window.localStorage.getItem(LOCAL_STORAGE_KEY) : null;
+        if (raw) {
+          applyWorkspaceSnapshot(JSON.parse(raw));
+        }
+      } catch (err) {
+        console.error('Failed to read local workspace:', err);
+      } finally {
+        setCloudHydrated(true);
+      }
+      return;
+    }
+
+    if (!user) return;
     const stateDocRef = doc(db, 'artifacts', appId, 'users', user.uid, 'workspace', 'state');
     const unsubscribe = onSnapshot(
       stateDocRef,
       (snap) => {
         if (snap.exists()) {
-          const data = snap.data();
-          isHydratingFromCloudRef.current = true;
-          if (Array.isArray(data.folders)) setFolders(data.folders);
-          if (Array.isArray(data.notebooks) && data.notebooks.length > 0) {
-            setNotebooks(data.notebooks);
-            if (data.activeNotebookId) setActiveNotebookId(data.activeNotebookId);
-          }
-          if (Array.isArray(data.exams)) setExams(data.exams);
-          if (data.theme) setTheme(data.theme);
-          if (data.accentId) setAccentId(data.accentId);
-          if (data.themePresetId) setThemePresetId(data.themePresetId);
-          if (data.accentMode) setAccentMode(data.accentMode);
-          if (data.customAccentHex) setCustomAccentHex(data.customAccentHex);
-          if (Array.isArray(data.gradientColors) && data.gradientColors.length === 3) {
-            setGradientColors(data.gradientColors);
-          }
-          if (data.fontPairing) setFontPairing(data.fontPairing);
-          if (data.readingScale) setReadingScale(data.readingScale);
-          if (data.cardRadius) setCardRadius(data.cardRadius);
-          if (typeof data.ambientBg === 'boolean') setAmbientBg(data.ambientBg);
-          if (typeof data.preferredVoiceURI === 'string') setSelectedVoiceURI(data.preferredVoiceURI);
-          if (data.timerChime && TIMER_CHIMES.some((c) => c.id === data.timerChime)) {
-            setTimerChime(data.timerChime);
-          }
-          setLastSavedAt(data.updatedAt || Date.now());
-          setSaveStatus('saved');
-          setTimeout(() => {
-            isHydratingFromCloudRef.current = false;
-          }, 50);
+          applyWorkspaceSnapshot(snap.data());
         } else {
           setSaveStatus('saved');
         }
@@ -3831,20 +3867,34 @@ export default function App() {
       }
     );
     return () => unsubscribe();
-  }, [user]);
+  }, [user, applyWorkspaceSnapshot]);
 
   const persistWorkspaceNow = useCallback(async () => {
-    if (!user || !db || !latestWorkspaceRef.current) return;
+    if (!latestWorkspaceRef.current) return;
+    const now = Date.now();
+    const sanitized = JSON.parse(
+      JSON.stringify({
+        ...latestWorkspaceRef.current,
+        updatedAt: now,
+      })
+    );
+
+    if (!db) {
+      try {
+        window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(sanitized));
+        pendingSaveRef.current = false;
+        setLastSavedAt(now);
+        setSaveStatus('saved');
+      } catch (err) {
+        console.error('Local auto-save failed:', err);
+        setSaveStatus('error');
+      }
+      return;
+    }
+
+    if (!user) return;
     try {
       const stateDocRef = doc(db, 'artifacts', appId, 'users', user.uid, 'workspace', 'state');
-      const now = Date.now();
-      // Strip any undefined fields cleanly before writing
-      const sanitized = JSON.parse(
-        JSON.stringify({
-          ...latestWorkspaceRef.current,
-          updatedAt: now,
-        })
-      );
       await setDoc(stateDocRef, sanitized);
       pendingSaveRef.current = false;
       setLastSavedAt(now);
@@ -3876,7 +3926,8 @@ export default function App() {
       timerChime,
     };
 
-    if (!user || !db || !cloudHydrated || isHydratingFromCloudRef.current) return;
+    if (!cloudHydrated || isHydratingFromCloudRef.current) return;
+    if (db && !user) return;
 
     pendingSaveRef.current = true;
     setSaveStatus('saving');
@@ -3979,16 +4030,50 @@ export default function App() {
   ]);
 
   const handleStudyMinutesChange = (val) => {
-    const clamped = Math.max(1, Math.min(180, Number(val) || 1));
+    setStudyMinutesInput(val);
+    if (val.trim() === '') return;
+    const parsed = Number(val);
+    if (Number.isNaN(parsed)) return;
+    const clamped = Math.max(1, Math.min(180, Math.round(parsed)));
     setStudyMinutes(clamped);
     if (!timerHasStarted && timerPhase === 'study') {
       setTimerSecondsLeft(clamped * 60);
     }
   };
 
+  const commitStudyMinutesBlur = () => {
+    const parsed = Number(studyMinutesInput);
+    const clamped = Math.max(
+      1,
+      Math.min(180, Math.round(Number.isNaN(parsed) || studyMinutesInput.trim() === '' ? studyMinutes : parsed))
+    );
+    setStudyMinutes(clamped);
+    setStudyMinutesInput(String(clamped));
+    if (!timerHasStarted && timerPhase === 'study') {
+      setTimerSecondsLeft(clamped * 60);
+    }
+  };
+
   const handleBreakMinutesChange = (val) => {
-    const clamped = Math.max(1, Math.min(60, Number(val) || 1));
+    setBreakMinutesInput(val);
+    if (val.trim() === '') return;
+    const parsed = Number(val);
+    if (Number.isNaN(parsed)) return;
+    const clamped = Math.max(1, Math.min(60, Math.round(parsed)));
     setBreakMinutes(clamped);
+    if (!timerHasStarted && timerPhase === 'break') {
+      setTimerSecondsLeft(clamped * 60);
+    }
+  };
+
+  const commitBreakMinutesBlur = () => {
+    const parsed = Number(breakMinutesInput);
+    const clamped = Math.max(
+      1,
+      Math.min(60, Math.round(Number.isNaN(parsed) || breakMinutesInput.trim() === '' ? breakMinutes : parsed))
+    );
+    setBreakMinutes(clamped);
+    setBreakMinutesInput(String(clamped));
     if (!timerHasStarted && timerPhase === 'break') {
       setTimerSecondsLeft(clamped * 60);
     }
@@ -4000,6 +4085,8 @@ export default function App() {
     setTimerPhase('study');
     setStudyMinutes(studyMins);
     setBreakMinutes(breakMins);
+    setStudyMinutesInput(String(studyMins));
+    setBreakMinutesInput(String(breakMins));
     setTimerSecondsLeft(studyMins * 60);
   };
 
@@ -4327,7 +4414,7 @@ export default function App() {
             className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border sf-border sf-surface-alt sf-mono text-[10px] font-semibold"
             title={
               saveStatus === 'saved' && lastSavedAt
-                ? `Auto-saved at ${new Date(lastSavedAt).toLocaleTimeString()}`
+                ? `${db ? 'Cloud' : 'Local'} auto-saved at ${new Date(lastSavedAt).toLocaleTimeString()}`
                 : saveStatus === 'saving'
                 ? 'Saving your latest changes...'
                 : saveStatus === 'error'
@@ -4350,7 +4437,7 @@ export default function App() {
             ) : (
               <>
                 <Cloud className="w-3 h-3 text-[#2E7D5B]" />
-                <span className="text-[#2E7D5B]">Saved</span>
+                <span className="text-[#2E7D5B]">{db ? 'Saved' : 'Saved (Local)'}</span>
               </>
             )}
           </div>
@@ -4883,7 +4970,11 @@ export default function App() {
                       onInput={handleEditorInput}
                       onKeyDown={handleEditorKeyDown}
                       data-placeholder="Paste class notes, lecture outlines, or type key terms (e.g. 'Osmosis: Diffusion of water across a selectively permeable membrane')..."
-                      className="sf-editor min-h-[400px] p-3 rounded-xl sf-surface-alt/40 border sf-border/60"
+                      className="sf-editor min-h-[400px] p-3 rounded-xl border"
+                      style={{
+                        backgroundColor: hexToRgba(activePreset.surfaceAlt, 0.45),
+                        borderColor: hexToRgba(activePreset.border, 0.65),
+                      }}
                     />
                   )}
                 </section>
@@ -5719,6 +5810,7 @@ export default function App() {
                           setFeynmanTranscript('');
                           setFeynmanResult(null);
                           setFeynmanSecondsLeft(60);
+                          setFeynmanUsedMic(false);
                         }}
                         className="px-3.5 py-2 rounded-xl border sf-border sf-surface-alt text-xs font-semibold"
                       >
@@ -5917,7 +6009,7 @@ export default function App() {
                             className="w-full h-full block"
                             onPointerMove={handleWebPointerMove}
                             onPointerUp={handleWebPointerUp}
-                            onPointerLeave={handleWebPointerUp}
+                            onPointerCancel={handleWebPointerUp}
                           >
                             {(() => {
                               const posOf = (n) => webNodePositions[n.id] || { x: n.x, y: n.y };
@@ -6013,6 +6105,11 @@ export default function App() {
                                           e.stopPropagation();
                                           setSelectedWebNodeId(node.id);
                                           setDraggingWebNodeId(node.id);
+                                          try {
+                                            webSvgRef.current?.setPointerCapture?.(e.pointerId);
+                                          } catch {
+                                            // Ignore unsupported environments
+                                          }
                                         }}
                                         style={{
                                           cursor: draggingWebNodeId === node.id ? 'grabbing' : 'grab',
@@ -6193,142 +6290,142 @@ export default function App() {
                 </section>
 
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                {/* Left: Study Index Cards (Flashcards) */}
-                <section className="lg:col-span-6 sf-surface border sf-border rounded-2xl p-6 shadow-sm space-y-4">
-                  <div className="flex items-center justify-between">
+                  {/* Left: Study Index Cards (Flashcards) */}
+                  <section className="lg:col-span-6 sf-surface border sf-border rounded-2xl p-6 shadow-sm space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="sf-mono text-[10px] font-bold uppercase tracking-widest sf-accent-text">
+                          Active Recall Deck
+                        </span>
+                        <h2 className="sf-display text-2xl font-bold">Study Index Cards</h2>
+                      </div>
+                      <span className="sf-mono text-xs sf-muted">
+                        {flashcardIndex + 1} / {flashcards.length}
+                      </span>
+                    </div>
+
+                    {(() => {
+                      const card = flashcards[flashcardIndex] || flashcards[0];
+                      return (
+                        <div
+                          onClick={() => setFlashcardFlipped((f) => !f)}
+                          className="min-h-[220px] p-6 rounded-2xl border sf-border sf-surface-alt flex flex-col items-center justify-center text-center cursor-pointer transition hover:opacity-95 space-y-3"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="sf-mono text-[10px] uppercase tracking-widest sf-accent-text font-bold">
+                              {flashcardFlipped ? 'Definition / Answer' : 'Concept — Tap to Flip'}
+                            </span>
+                            {card?.sourceName && (
+                              <span className="sf-mono text-[10px] px-1.5 py-0.5 rounded sf-surface border sf-border sf-muted">
+                                {card.sourceName}
+                              </span>
+                            )}
+                          </div>
+                          <p className={flashcardFlipped ? 'text-sm leading-relaxed' : 'sf-display text-2xl font-bold'}>
+                            {flashcardFlipped ? card?.back : card?.front}
+                          </p>
+                        </div>
+                      );
+                    })()}
+
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        onClick={() => {
+                          setFlashcardFlipped(false);
+                          setFlashcardIndex((i) => (i - 1 + flashcards.length) % flashcards.length);
+                        }}
+                        className="flex items-center gap-1 px-3.5 py-2 rounded-xl border sf-border sf-surface-alt text-xs font-bold"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                        Prev
+                      </button>
+                      <button
+                        onClick={() => {
+                          setFlashcardFlipped(false);
+                          setFlashcardIndex(Math.floor(Math.random() * flashcards.length));
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl border sf-border sf-surface-alt text-xs font-semibold"
+                      >
+                        <Shuffle className="w-3.5 h-3.5" />
+                        Shuffle
+                      </button>
+                      <button
+                        onClick={() => {
+                          setFlashcardFlipped(false);
+                          setFlashcardIndex((i) => (i + 1) % flashcards.length);
+                        }}
+                        className="flex items-center gap-1 px-3.5 py-2 rounded-xl sf-accent-bg text-xs font-bold"
+                      >
+                        Next
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </section>
+
+                  {/* Right: Curated Videos & Deeper Reading */}
+                  <section className="lg:col-span-6 sf-surface border sf-border rounded-2xl p-6 shadow-sm space-y-4">
                     <div>
                       <span className="sf-mono text-[10px] font-bold uppercase tracking-widest sf-accent-text">
-                        Active Recall Deck
+                        Grounded in Notes &amp; Sources
                       </span>
-                      <h2 className="sf-display text-2xl font-bold">Study Index Cards</h2>
+                      <h2 className="sf-display text-2xl font-bold">Curated Videos &amp; Reading</h2>
                     </div>
-                    <span className="sf-mono text-xs sf-muted">
-                      {flashcardIndex + 1} / {flashcards.length}
-                    </span>
-                  </div>
 
-                  {(() => {
-                    const card = flashcards[flashcardIndex] || flashcards[0];
-                    return (
-                      <div
-                        onClick={() => setFlashcardFlipped((f) => !f)}
-                        className="min-h-[220px] p-6 rounded-2xl border sf-border sf-surface-alt flex flex-col items-center justify-center text-center cursor-pointer transition hover:opacity-95 space-y-3"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="sf-mono text-[10px] uppercase tracking-widest sf-accent-text font-bold">
-                            {flashcardFlipped ? 'Definition / Answer' : 'Concept — Tap to Flip'}
-                          </span>
-                          {card?.sourceName && (
-                            <span className="sf-mono text-[10px] px-1.5 py-0.5 rounded sf-surface border sf-border sf-muted">
-                              {card.sourceName}
-                            </span>
-                          )}
+                    <input
+                      value={exploreQuery}
+                      onChange={(e) => setExploreQuery(e.target.value)}
+                      placeholder="Filter or search any concept..."
+                      className="w-full px-3.5 py-2 rounded-xl border sf-border sf-surface-alt text-xs"
+                    />
+
+                    <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-0.5">
+                      {curatedTopics.map((item) => (
+                        <div key={item.topic} className="p-3.5 rounded-xl sf-surface-alt border sf-border space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-bold">{item.topic}</p>
+                            <button
+                              onClick={() => handleSaveVideoRef(item.topic, item.youtubeUrl)}
+                              className="flex items-center gap-1 px-2 py-1 rounded-lg sf-surface border sf-border text-[10px] font-semibold hover:opacity-80"
+                              title="Save reference to Sources"
+                            >
+                              <BookmarkPlus className="w-3 h-3 sf-accent-text" />
+                              Save
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <a
+                              href={item.youtubeUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="flex items-center gap-1 px-2.5 py-1 rounded-lg sf-accent-bg text-[11px] font-semibold"
+                            >
+                              <Play className="w-3 h-3" />
+                              YouTube Lessons
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                            <a
+                              href={item.khanUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="flex items-center gap-1 px-2.5 py-1 rounded-lg sf-surface border sf-border text-[11px] font-semibold"
+                            >
+                              Khan Academy
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                            <a
+                              href={item.wikiUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="flex items-center gap-1 px-2.5 py-1 rounded-lg sf-surface border sf-border text-[11px] font-semibold"
+                            >
+                              Reference
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
                         </div>
-                        <p className={flashcardFlipped ? 'text-sm leading-relaxed' : 'sf-display text-2xl font-bold'}>
-                          {flashcardFlipped ? card?.back : card?.front}
-                        </p>
-                      </div>
-                    );
-                  })()}
-
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      onClick={() => {
-                        setFlashcardFlipped(false);
-                        setFlashcardIndex((i) => (i - 1 + flashcards.length) % flashcards.length);
-                      }}
-                      className="flex items-center gap-1 px-3.5 py-2 rounded-xl border sf-border sf-surface-alt text-xs font-bold"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                      Prev
-                    </button>
-                    <button
-                      onClick={() => {
-                        setFlashcardFlipped(false);
-                        setFlashcardIndex(Math.floor(Math.random() * flashcards.length));
-                      }}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl border sf-border sf-surface-alt text-xs font-semibold"
-                    >
-                      <Shuffle className="w-3.5 h-3.5" />
-                      Shuffle
-                    </button>
-                    <button
-                      onClick={() => {
-                        setFlashcardFlipped(false);
-                        setFlashcardIndex((i) => (i + 1) % flashcards.length);
-                      }}
-                      className="flex items-center gap-1 px-3.5 py-2 rounded-xl sf-accent-bg text-xs font-bold"
-                    >
-                      Next
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                </section>
-
-                {/* Right: Curated Videos & Deeper Reading */}
-                <section className="lg:col-span-6 sf-surface border sf-border rounded-2xl p-6 shadow-sm space-y-4">
-                  <div>
-                    <span className="sf-mono text-[10px] font-bold uppercase tracking-widest sf-accent-text">
-                      Grounded in Notes &amp; Sources
-                    </span>
-                    <h2 className="sf-display text-2xl font-bold">Curated Videos &amp; Reading</h2>
-                  </div>
-
-                  <input
-                    value={exploreQuery}
-                    onChange={(e) => setExploreQuery(e.target.value)}
-                    placeholder="Filter or search any concept..."
-                    className="w-full px-3.5 py-2 rounded-xl border sf-border sf-surface-alt text-xs"
-                  />
-
-                  <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-0.5">
-                    {curatedTopics.map((item) => (
-                      <div key={item.topic} className="p-3.5 rounded-xl sf-surface-alt border sf-border space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-sm font-bold">{item.topic}</p>
-                          <button
-                            onClick={() => handleSaveVideoRef(item.topic, item.youtubeUrl)}
-                            className="flex items-center gap-1 px-2 py-1 rounded-lg sf-surface border sf-border text-[10px] font-semibold hover:opacity-80"
-                            title="Save reference to Sources"
-                          >
-                            <BookmarkPlus className="w-3 h-3 sf-accent-text" />
-                            Save
-                          </button>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          <a
-                            href={item.youtubeUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg sf-accent-bg text-[11px] font-semibold"
-                          >
-                            <Play className="w-3 h-3" />
-                            YouTube Lessons
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                          <a
-                            href={item.khanUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg sf-surface border sf-border text-[11px] font-semibold"
-                          >
-                            Khan Academy
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                          <a
-                            href={item.wikiUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg sf-surface border sf-border text-[11px] font-semibold"
-                          >
-                            Reference
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
+                      ))}
+                    </div>
+                  </section>
                 </div>
               </div>
             )}
@@ -6966,8 +7063,9 @@ export default function App() {
                   type="number"
                   min={1}
                   max={180}
-                  value={studyMinutes}
+                  value={studyMinutesInput}
                   onChange={(e) => handleStudyMinutesChange(e.target.value)}
+                  onBlur={commitStudyMinutesBlur}
                   className="w-full px-2.5 py-1.5 rounded-lg border sf-border sf-surface sf-mono text-sm font-bold"
                 />
               </div>
@@ -6979,8 +7077,9 @@ export default function App() {
                   type="number"
                   min={1}
                   max={60}
-                  value={breakMinutes}
+                  value={breakMinutesInput}
                   onChange={(e) => handleBreakMinutesChange(e.target.value)}
+                  onBlur={commitBreakMinutesBlur}
                   className="w-full px-2.5 py-1.5 rounded-lg border sf-border sf-surface sf-mono text-sm font-bold"
                 />
               </div>
